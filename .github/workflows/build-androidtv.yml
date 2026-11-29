@@ -119,7 +119,13 @@ jobs:
       - name: ccache
         shell: bash
         run: |
-          if [ "$RUNNER_OS" = "Windows" ]; then choco install ccache -y --no-progress; fi
+          # Chocolatey can time out (504); retry, and never fail the job: without ccache the build runs uncached.
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            for i in 1 2 3; do
+              choco install ccache -y --no-progress && command -v ccache && break
+              echo "ccache install attempt $i failed"; sleep 15
+            done
+          fi
           if [ "$RUNNER_OS" = "macOS" ]; then brew install ccache || true; fi
           if [ "$RUNNER_OS" = "Linux" ]; then sudo apt-get install -y ccache; fi
       - name: Cache de ccache
@@ -129,7 +135,15 @@ jobs:
           key: ccache-${{ matrix.preset }}-${{ hashFiles('CMakeLists.txt', 'Lawn/**', 'Sexy/**', 'TodLib/**') }}
       - name: Configurar
         shell: bash
-        run: cmake --preset ${{ matrix.preset }} -DLAWN_GENERATE_SYMBOL_MAP=OFF -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+        run: |
+          # Use ccache only when it is really on PATH: a launcher that does not exist breaks every compile step.
+          LAUNCHER=""
+          if command -v ccache >/dev/null 2>&1; then
+            LAUNCHER="-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache"
+          else
+            echo "::warning::ccache not available, building without it"
+          fi
+          cmake --preset ${{ matrix.preset }} -DLAWN_GENERATE_SYMBOL_MAP=OFF $LAUNCHER
 
       - name: Compilar
         shell: bash
