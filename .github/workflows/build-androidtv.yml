@@ -445,7 +445,7 @@ jobs:
 
   ios:
     name: ios-arm64
-    runs-on: macos-15
+    runs-on: macos-26
     env:
       IPA_NAME: LawnTV-unsigned.ipa
       APP: Payload/LawnTV.app
