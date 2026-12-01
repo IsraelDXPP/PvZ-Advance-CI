@@ -103,7 +103,7 @@ jobs:
           cd vcpkg
           git fetch --depth 1 origin "$(python3 -c "import json;print(json.load(open('../vcpkg.json'))['builtin-baseline'])")" 2>/dev/null || git fetch origin
           git checkout "$(python3 -c "import json;print(json.load(open('../vcpkg.json'))['builtin-baseline'])")"
-          if [ "$RUNNER_OS" = "Windows" ]; then ./bootstrap-vcpkg.bat -disableMetrics; else ./bootstrap-vcpkg.sh -disableMetrics; fi
+          if [ "$RUNNER_OS" = "Windows" ]; then ./bootstrap-vcpkg.bat -disableMetrics; else for i in 1 2 3; do ./bootstrap-vcpkg.sh -disableMetrics && break; [ "$i" = 3 ] && exit 1; sleep 20; done; fi
           cd ..
           mkdir -p vcpkg-cache
           echo "VCPKG_ROOT=$GITHUB_WORKSPACE/vcpkg" >> "$GITHUB_ENV"
@@ -301,7 +301,7 @@ jobs:
           fi
           cd vcpkg
           git checkout "$(python3 -c "import json;print(json.load(open('../vcpkg.json'))['builtin-baseline'])")"
-          ./bootstrap-vcpkg.sh -disableMetrics
+          for i in 1 2 3; do ./bootstrap-vcpkg.sh -disableMetrics && break; [ "$i" = 3 ] && exit 1; sleep 20; done
           cd ..
           mkdir -p vcpkg-cache
           echo "VCPKG_ROOT=$PWD/vcpkg" >> "$GITHUB_ENV"
@@ -481,7 +481,7 @@ jobs:
           # tiene que ser el de ese commit: uno mas viejo no entiende el
           # esquema de scripts/vcpkg-tools.json de ese commit.
           git checkout "$(python3 -c "import json;print(json.load(open('../vcpkg.json'))['builtin-baseline'])")"
-          ./bootstrap-vcpkg.sh -disableMetrics
+          for i in 1 2 3; do ./bootstrap-vcpkg.sh -disableMetrics && break; [ "$i" = 3 ] && exit 1; sleep 20; done
           cd ..
           # vcpkg exige que el destino de la cache sea un directorio.
           mkdir -p vcpkg-cache
