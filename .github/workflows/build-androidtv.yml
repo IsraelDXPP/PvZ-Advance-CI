@@ -43,6 +43,210 @@ env:
   SOURCE_REPO: IsraelDXPP/PvZ-AdvanceTX
 
 jobs:
+  ios:
+    name: ios-arm64
+    runs-on: macos-15
+    env:
+      IPA_NAME: LawnTV-unsigned.ipa
+      APP: Payload/LawnTV.app
+      DEPLOYMENT_TARGET: '15.0'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: ${{ env.SOURCE_REPO }}
+          token: ${{ secrets.ANDROIDTV_SOURCE_TOKEN || secrets.PRIVATE_SOURCE_TOKEN || github.token }}
+          ref: ${{ inputs.source-ref || 'main' }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Xcode y herramientas
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-path
+          which ninja || brew install ninja
+          python3 --version
+
+      - name: Cache de vcpkg (repo + bootstrap)
+        uses: actions/cache@v4
+        with:
+          path: vcpkg
+          key: vcpkg-repo-ios-${{ hashFiles('vcpkg.json') }}
+      - name: vcpkg en el commit baseline del proyecto
+        run: |
+          if [ ! -d vcpkg/.git ]; then
+            git clone https://github.com/microsoft/vcpkg
+          fi
+          cd vcpkg
+          # El baseline de vcpkg.json fija la version de los ports. El tool
+          # tiene que ser el de ese commit: uno mas viejo no entiende el
+          # esquema de scripts/vcpkg-tools.json de ese commit.
+          git checkout "$(python3 -c "import json;print(json.load(open('../vcpkg.json'))['builtin-baseline'])")"
+          for i in 1 2 3; do ./bootstrap-vcpkg.sh -disableMetrics && break; [ "$i" = 3 ] && exit 1; sleep 20; done
+          cd ..
+          # vcpkg exige que el destino de la cache sea un directorio.
+          mkdir -p vcpkg-cache
+          echo "VCPKG_ROOT=$PWD/vcpkg" >> "$GITHUB_ENV"
+          echo "VCPKG_DEFAULT_BINARY_CACHE=$PWD/vcpkg-cache" >> "$GITHUB_ENV"
+          echo "VCPKG_BINARY_SOURCES=clear;files,$PWD/vcpkg-cache,readwrite" >> "$GITHUB_ENV"
+
+      - name: Cache de vcpkg
+        uses: actions/cache@v4
+        with:
+          path: vcpkg-cache
+          key: vcpkg-ios-${{ hashFiles('vcpkg.json') }}
+
+      - name: Configurar (iOS arm64)
+        run: |
+          cmake --preset ios-arm64-release
+          cmake --build --preset ios-arm64-release --parallel
+
+      - name: Empaquetar .app
+        run: |
+          APP_BUNDLE=build/ios-arm64-release/bin/Release/LawnTV.app
+          if [ ! -d "$APP_BUNDLE" ]; then
+            echo "ERROR: No existe el bundle $APP_BUNDLE"
+            ls -la build/ios-arm64-release/bin/Release/
+            exit 1
+          fi
+          EXE="$APP_BUNDLE/LawnTV"
+          file "$EXE"
+          nm "$EXE" | grep -Eq ' [Tt] _main$| [Tt] _SDL_main$' || (echo "FALTA main/SDL_main" && exit 1)
+          rm -rf Payload
+          APP=Payload/LawnTV.app
+          mkdir -p "$APP/Base.lproj"
+          # Copiar el ejecutable al nuevo bundle
+          cp "$EXE" "$APP/LawnTV"
+          # The IPA is published: remove local and debug symbols before signing.
+          strip -x -S "$APP/LawnTV"
+          if xcrun dyld_info -exports "$APP/LawnTV" | grep -q '__Z'; then
+            echo "ERROR: the IPA executable exports C++ symbols"
+            exit 1
+          fi
+          # Info.plist base + assets
+          cp ios/Info.plist "$APP/"
+          plutil -lint "$APP/Info.plist"
+          ibtool --compile "$APP/Base.lproj/LaunchScreen.storyboardc" ios/LaunchScreen.storyboard
+          xcrun actool --compile "$APP" --platform iphoneos --minimum-deployment-target "$DEPLOYMENT_TARGET" \
+            --target-device iphone --target-device ipad --app-icon AppIcon \
+            --output-partial-info-plist /tmp/actool-partial.plist \
+            --output-format human-readable-text ios/Assets.xcassets
+          # The home screen icon. actool only writes Assets.car, and its partial Info.plist (the CFBundleIcons keys) was
+          # never merged, so the bundle had no icon description. Merge it, and also ship the classic loose icon files
+          # with their CFBundleIcons entries: they work with every signing / sideloading tool and every iOS version.
+          ICON=ios/Assets.xcassets/AppIcon.appiconset/Icon-1024.png
+          PB=/usr/libexec/PlistBuddy
+          if [ -s /tmp/actool-partial.plist ]; then
+            "$PB" -c "Merge /tmp/actool-partial.plist" "$APP/Info.plist" || true
+          fi
+          sips -z 120 120 "$ICON" --out "$APP/AppIcon60x60@2x.png" >/dev/null
+          sips -z 180 180 "$ICON" --out "$APP/AppIcon60x60@3x.png" >/dev/null
+          sips -z 152 152 "$ICON" --out "$APP/AppIcon76x76@2x~ipad.png" >/dev/null
+          sips -z 167 167 "$ICON" --out "$APP/AppIcon83.5x83.5@2x~ipad.png" >/dev/null
+          "$PB" -c "Delete :CFBundleIcons" "$APP/Info.plist" 2>/dev/null || true
+          "$PB" -c "Add :CFBundleIcons dict"                 -c "Add :CFBundleIcons:CFBundlePrimaryIcon dict"                 -c "Add :CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconName string AppIcon"                 -c "Add :CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconFiles array"                 -c "Add :CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconFiles:0 string AppIcon60x60" "$APP/Info.plist"
+          "$PB" -c "Delete :CFBundleIcons~ipad" "$APP/Info.plist" 2>/dev/null || true
+          "$PB" -c "Add :CFBundleIcons~ipad dict"                 -c "Add :CFBundleIcons~ipad:CFBundlePrimaryIcon dict"                 -c "Add :CFBundleIcons~ipad:CFBundlePrimaryIcon:CFBundleIconName string AppIcon"                 -c "Add :CFBundleIcons~ipad:CFBundlePrimaryIcon:CFBundleIconFiles array"                 -c "Add :CFBundleIcons~ipad:CFBundlePrimaryIcon:CFBundleIconFiles:0 string AppIcon60x60"                 -c "Add :CFBundleIcons~ipad:CFBundlePrimaryIcon:CFBundleIconFiles:1 string AppIcon76x76"                 -c "Add :CFBundleIcons~ipad:CFBundlePrimaryIcon:CFBundleIconFiles:2 string AppIcon83.5x83.5" "$APP/Info.plist"
+          plutil -lint "$APP/Info.plist"
+          ls -la "$APP"
+
+      - name: Assets del juego
+        env:
+          # Compilacion manual: `assets` elige normal (PvZ-Advance-Assets, los
+          # assets actuales) o 2pak (PvZ-Advance-Assets-2Pak, Luminord08). Un push
+          # usa la variable GAME_ASSETS_PACK o, si no existe, el juego normal.
+          ASSET_PACK: ${{ inputs.assets || vars.GAME_ASSETS_PACK || 'normal' }}
+          ASSETS_NORMAL_URL: ${{ vars.GAME_ASSETS_URL || 'https://github.com/IsraelDXPP/PvZ-Advance-Assets/archive/refs/heads/main.tar.gz' }}
+          ASSETS_2PAK_URL: ${{ vars.GAME_ASSETS_2PAK_URL || 'https://github.com/IsraelDXPP/PvZ-Advance-Assets-2Pak/archive/refs/heads/main.tar.gz' }}
+        run: |
+          # Juego de assets de esta compilacion: normal (los actuales) o 2pak.
+          if [ "$ASSET_PACK" = "2pak" ]; then
+            GAME_ASSETS_URL="$ASSETS_2PAK_URL"
+          else
+            GAME_ASSETS_URL="$ASSETS_NORMAL_URL"
+          fi
+          echo "Assets: $ASSET_PACK -> $GAME_ASSETS_URL"
+          echo "### Game assets: **$ASSET_PACK**" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+          mkdir -p /tmp/assets
+          curl -fsSL "$GAME_ASSETS_URL" -o /tmp/assets.download
+          if ! unzip -qq -o /tmp/assets.download -d /tmp/assets 2>/dev/null; then
+            tar -xzf /tmp/assets.download -C /tmp/assets --strip-components=1
+          fi
+          # El zip de Drive trae properties/, images/, reanim/, data/, sounds/
+          # y shaders/ directamente; el juego lee properties/levels.xml y
+          # resources.xml con SetDefaults path="images|reanim|data|sounds".
+          # Si bajara plano, clasificar por extension en las carpetas del juego.
+          if [ -f /tmp/assets/properties/levels.xml ] || [ -f /tmp/assets/files/properties/levels.xml ]; then
+            mkdir -p "$APP/assets"
+            if [ -f /tmp/assets/files/properties/levels.xml ]; then
+              cp -R /tmp/assets/files/. "$APP/assets/"
+            else
+              cp -R /tmp/assets/. "$APP/assets/"
+            fi
+            mkdir -p "$APP/assets/shaders" "$APP/assets/compiled/reanim"
+            find /tmp/assets -name '*.scbp' -exec cp {} "$APP/assets/shaders/" \; 2>/dev/null || true
+          else
+            mkdir -p "$APP/assets/properties" "$APP/assets/images" "$APP/assets/reanim" \
+                     "$APP/assets/data" "$APP/assets/sounds" "$APP/assets/shaders" \
+                     "$APP/assets/compiled/reanim"
+            mv /tmp/assets/*.xml "$APP/assets/properties/" 2>/dev/null || true
+            mv /tmp/assets/*.txt "$APP/assets/data/" 2>/dev/null || true
+            mv /tmp/assets/*.{ogg,wav,xm,mpg} "$APP/assets/sounds/" 2>/dev/null || true
+            find /tmp/assets -name '*.scbp' -exec cp {} "$APP/assets/shaders/" \; 2>/dev/null || true
+            mv /tmp/assets/*.png /tmp/assets/*.jpg /tmp/assets/*.gif "$APP/assets/images/" 2>/dev/null || true
+          fi
+          # Sin shaders el renderizador no arranca (la app se cierra al iniciar).
+          mkdir -p "$APP/assets/shaders"
+          for f in Shaders/*.scbp; do
+            [ -e "$APP/assets/shaders/$(basename "$f")" ] || cp "$f" "$APP/assets/shaders/"
+          done
+          # Config solo de iOS (setup.ios.env del repo fuente). Los refs viejos
+          # que se compilan con source-ref todavia no traen el archivo.
+          if [ -f ios/setup.ios.env ]; then
+            cp ios/setup.ios.env "$APP/assets/setup.ios.env"
+          fi
+          ls "$APP/assets" | head
+
+      - name: Check the iOS diagnostics
+        run: |
+          # The device is the only place the black-screen question is answered,
+          # so a build that silently lost its diagnostics wastes a device run.
+          # Say what the IPA will switch on, and fail if the code is missing.
+          {
+            echo "### iOS diagnostics in this IPA"
+            if [ -f "$APP/assets/setup.ios.env" ]; then
+              echo "setup.ios.env is in the bundle, active entries:"
+              echo '```'
+              grep -Ev '^[[:space:]]*(#|$)' "$APP/assets/setup.ios.env" || echo "(none)"
+              echo '```'
+            else
+              echo "No setup.ios.env in the bundle: every diagnostic is off."
+            fi
+          } | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
+          # Only when the overlay asks for diagnostics: a ref built before they
+          # existed (source-ref) packages without them and must still pass.
+          # The executable is stripped, but string literals survive.
+          if [ -f "$APP/assets/setup.ios.env" ] && grep -Eq '^[[:space:]]*LAWN_IOS_DIAG=[1-9a-z]' "$APP/assets/setup.ios.env"; then
+            for option in LAWN_IOS_DIAG LAWN_IOS_DIAG_DUMP_FRAME; do
+              if ! strings -a "$APP/LawnTV" | grep -q "$option"; then
+                echo "ERROR: setup.ios.env enables the diagnostics but the executable does not carry $option"
+                exit 1
+              fi
+            done
+            echo "diagnostics code present in the executable"
+          fi
+
+      - name: Firma ad-hoc e IPA
+        run: |
+          codesign --force --deep --sign - --timestamp=none "$APP"
+          codesign --verify --deep --strict "$APP"
+          zip -qry "$IPA_NAME" Payload
+          ls -la "$IPA_NAME"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LawnTV-unsigned-ipa
+          path: ${{ env.IPA_NAME }}
+
   desktop:
     name: ${{ matrix.preset }}
     runs-on: ${{ matrix.os }}
@@ -442,210 +646,6 @@ jobs:
           name: LawnTV-android-${{ matrix.abi }}
           path: android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
-
-  ios:
-    name: ios-arm64
-    runs-on: macos-26
-    env:
-      IPA_NAME: LawnTV-unsigned.ipa
-      APP: Payload/LawnTV.app
-      DEPLOYMENT_TARGET: '15.0'
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          repository: ${{ env.SOURCE_REPO }}
-          token: ${{ secrets.ANDROIDTV_SOURCE_TOKEN || secrets.PRIVATE_SOURCE_TOKEN || github.token }}
-          ref: ${{ inputs.source-ref || 'main' }}
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Xcode y herramientas
-        run: |
-          xcodebuild -version
-          xcrun --sdk iphoneos --show-sdk-path
-          which ninja || brew install ninja
-          python3 --version
-
-      - name: Cache de vcpkg (repo + bootstrap)
-        uses: actions/cache@v4
-        with:
-          path: vcpkg
-          key: vcpkg-repo-ios-${{ hashFiles('vcpkg.json') }}
-      - name: vcpkg en el commit baseline del proyecto
-        run: |
-          if [ ! -d vcpkg/.git ]; then
-            git clone https://github.com/microsoft/vcpkg
-          fi
-          cd vcpkg
-          # El baseline de vcpkg.json fija la version de los ports. El tool
-          # tiene que ser el de ese commit: uno mas viejo no entiende el
-          # esquema de scripts/vcpkg-tools.json de ese commit.
-          git checkout "$(python3 -c "import json;print(json.load(open('../vcpkg.json'))['builtin-baseline'])")"
-          for i in 1 2 3; do ./bootstrap-vcpkg.sh -disableMetrics && break; [ "$i" = 3 ] && exit 1; sleep 20; done
-          cd ..
-          # vcpkg exige que el destino de la cache sea un directorio.
-          mkdir -p vcpkg-cache
-          echo "VCPKG_ROOT=$PWD/vcpkg" >> "$GITHUB_ENV"
-          echo "VCPKG_DEFAULT_BINARY_CACHE=$PWD/vcpkg-cache" >> "$GITHUB_ENV"
-          echo "VCPKG_BINARY_SOURCES=clear;files,$PWD/vcpkg-cache,readwrite" >> "$GITHUB_ENV"
-
-      - name: Cache de vcpkg
-        uses: actions/cache@v4
-        with:
-          path: vcpkg-cache
-          key: vcpkg-ios-${{ hashFiles('vcpkg.json') }}
-
-      - name: Configurar (iOS arm64)
-        run: |
-          cmake --preset ios-arm64-release
-          cmake --build --preset ios-arm64-release --parallel
-
-      - name: Empaquetar .app
-        run: |
-          APP_BUNDLE=build/ios-arm64-release/bin/Release/LawnTV.app
-          if [ ! -d "$APP_BUNDLE" ]; then
-            echo "ERROR: No existe el bundle $APP_BUNDLE"
-            ls -la build/ios-arm64-release/bin/Release/
-            exit 1
-          fi
-          EXE="$APP_BUNDLE/LawnTV"
-          file "$EXE"
-          nm "$EXE" | grep -Eq ' [Tt] _main$| [Tt] _SDL_main$' || (echo "FALTA main/SDL_main" && exit 1)
-          rm -rf Payload
-          APP=Payload/LawnTV.app
-          mkdir -p "$APP/Base.lproj"
-          # Copiar el ejecutable al nuevo bundle
-          cp "$EXE" "$APP/LawnTV"
-          # The IPA is published: remove local and debug symbols before signing.
-          strip -x -S "$APP/LawnTV"
-          if xcrun dyld_info -exports "$APP/LawnTV" | grep -q '__Z'; then
-            echo "ERROR: the IPA executable exports C++ symbols"
-            exit 1
-          fi
-          # Info.plist base + assets
-          cp ios/Info.plist "$APP/"
-          plutil -lint "$APP/Info.plist"
-          ibtool --compile "$APP/Base.lproj/LaunchScreen.storyboardc" ios/LaunchScreen.storyboard
-          xcrun actool --compile "$APP" --platform iphoneos --minimum-deployment-target "$DEPLOYMENT_TARGET" \
-            --target-device iphone --target-device ipad --app-icon AppIcon \
-            --output-partial-info-plist /tmp/actool-partial.plist \
-            --output-format human-readable-text ios/Assets.xcassets
-          # The home screen icon. actool only writes Assets.car, and its partial Info.plist (the CFBundleIcons keys) was
-          # never merged, so the bundle had no icon description. Merge it, and also ship the classic loose icon files
-          # with their CFBundleIcons entries: they work with every signing / sideloading tool and every iOS version.
-          ICON=ios/Assets.xcassets/AppIcon.appiconset/Icon-1024.png
-          PB=/usr/libexec/PlistBuddy
-          if [ -s /tmp/actool-partial.plist ]; then
-            "$PB" -c "Merge /tmp/actool-partial.plist" "$APP/Info.plist" || true
-          fi
-          sips -z 120 120 "$ICON" --out "$APP/AppIcon60x60@2x.png" >/dev/null
-          sips -z 180 180 "$ICON" --out "$APP/AppIcon60x60@3x.png" >/dev/null
-          sips -z 152 152 "$ICON" --out "$APP/AppIcon76x76@2x~ipad.png" >/dev/null
-          sips -z 167 167 "$ICON" --out "$APP/AppIcon83.5x83.5@2x~ipad.png" >/dev/null
-          "$PB" -c "Delete :CFBundleIcons" "$APP/Info.plist" 2>/dev/null || true
-          "$PB" -c "Add :CFBundleIcons dict"                 -c "Add :CFBundleIcons:CFBundlePrimaryIcon dict"                 -c "Add :CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconName string AppIcon"                 -c "Add :CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconFiles array"                 -c "Add :CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconFiles:0 string AppIcon60x60" "$APP/Info.plist"
-          "$PB" -c "Delete :CFBundleIcons~ipad" "$APP/Info.plist" 2>/dev/null || true
-          "$PB" -c "Add :CFBundleIcons~ipad dict"                 -c "Add :CFBundleIcons~ipad:CFBundlePrimaryIcon dict"                 -c "Add :CFBundleIcons~ipad:CFBundlePrimaryIcon:CFBundleIconName string AppIcon"                 -c "Add :CFBundleIcons~ipad:CFBundlePrimaryIcon:CFBundleIconFiles array"                 -c "Add :CFBundleIcons~ipad:CFBundlePrimaryIcon:CFBundleIconFiles:0 string AppIcon60x60"                 -c "Add :CFBundleIcons~ipad:CFBundlePrimaryIcon:CFBundleIconFiles:1 string AppIcon76x76"                 -c "Add :CFBundleIcons~ipad:CFBundlePrimaryIcon:CFBundleIconFiles:2 string AppIcon83.5x83.5" "$APP/Info.plist"
-          plutil -lint "$APP/Info.plist"
-          ls -la "$APP"
-
-      - name: Assets del juego
-        env:
-          # Compilacion manual: `assets` elige normal (PvZ-Advance-Assets, los
-          # assets actuales) o 2pak (PvZ-Advance-Assets-2Pak, Luminord08). Un push
-          # usa la variable GAME_ASSETS_PACK o, si no existe, el juego normal.
-          ASSET_PACK: ${{ inputs.assets || vars.GAME_ASSETS_PACK || 'normal' }}
-          ASSETS_NORMAL_URL: ${{ vars.GAME_ASSETS_URL || 'https://github.com/IsraelDXPP/PvZ-Advance-Assets/archive/refs/heads/main.tar.gz' }}
-          ASSETS_2PAK_URL: ${{ vars.GAME_ASSETS_2PAK_URL || 'https://github.com/IsraelDXPP/PvZ-Advance-Assets-2Pak/archive/refs/heads/main.tar.gz' }}
-        run: |
-          # Juego de assets de esta compilacion: normal (los actuales) o 2pak.
-          if [ "$ASSET_PACK" = "2pak" ]; then
-            GAME_ASSETS_URL="$ASSETS_2PAK_URL"
-          else
-            GAME_ASSETS_URL="$ASSETS_NORMAL_URL"
-          fi
-          echo "Assets: $ASSET_PACK -> $GAME_ASSETS_URL"
-          echo "### Game assets: **$ASSET_PACK**" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
-          mkdir -p /tmp/assets
-          curl -fsSL "$GAME_ASSETS_URL" -o /tmp/assets.download
-          if ! unzip -qq -o /tmp/assets.download -d /tmp/assets 2>/dev/null; then
-            tar -xzf /tmp/assets.download -C /tmp/assets --strip-components=1
-          fi
-          # El zip de Drive trae properties/, images/, reanim/, data/, sounds/
-          # y shaders/ directamente; el juego lee properties/levels.xml y
-          # resources.xml con SetDefaults path="images|reanim|data|sounds".
-          # Si bajara plano, clasificar por extension en las carpetas del juego.
-          if [ -f /tmp/assets/properties/levels.xml ] || [ -f /tmp/assets/files/properties/levels.xml ]; then
-            mkdir -p "$APP/assets"
-            if [ -f /tmp/assets/files/properties/levels.xml ]; then
-              cp -R /tmp/assets/files/. "$APP/assets/"
-            else
-              cp -R /tmp/assets/. "$APP/assets/"
-            fi
-            mkdir -p "$APP/assets/shaders" "$APP/assets/compiled/reanim"
-            find /tmp/assets -name '*.scbp' -exec cp {} "$APP/assets/shaders/" \; 2>/dev/null || true
-          else
-            mkdir -p "$APP/assets/properties" "$APP/assets/images" "$APP/assets/reanim" \
-                     "$APP/assets/data" "$APP/assets/sounds" "$APP/assets/shaders" \
-                     "$APP/assets/compiled/reanim"
-            mv /tmp/assets/*.xml "$APP/assets/properties/" 2>/dev/null || true
-            mv /tmp/assets/*.txt "$APP/assets/data/" 2>/dev/null || true
-            mv /tmp/assets/*.{ogg,wav,xm,mpg} "$APP/assets/sounds/" 2>/dev/null || true
-            find /tmp/assets -name '*.scbp' -exec cp {} "$APP/assets/shaders/" \; 2>/dev/null || true
-            mv /tmp/assets/*.png /tmp/assets/*.jpg /tmp/assets/*.gif "$APP/assets/images/" 2>/dev/null || true
-          fi
-          # Sin shaders el renderizador no arranca (la app se cierra al iniciar).
-          mkdir -p "$APP/assets/shaders"
-          for f in Shaders/*.scbp; do
-            [ -e "$APP/assets/shaders/$(basename "$f")" ] || cp "$f" "$APP/assets/shaders/"
-          done
-          # Config solo de iOS (setup.ios.env del repo fuente). Los refs viejos
-          # que se compilan con source-ref todavia no traen el archivo.
-          if [ -f ios/setup.ios.env ]; then
-            cp ios/setup.ios.env "$APP/assets/setup.ios.env"
-          fi
-          ls "$APP/assets" | head
-
-      - name: Check the iOS diagnostics
-        run: |
-          # The device is the only place the black-screen question is answered,
-          # so a build that silently lost its diagnostics wastes a device run.
-          # Say what the IPA will switch on, and fail if the code is missing.
-          {
-            echo "### iOS diagnostics in this IPA"
-            if [ -f "$APP/assets/setup.ios.env" ]; then
-              echo "setup.ios.env is in the bundle, active entries:"
-              echo '```'
-              grep -Ev '^[[:space:]]*(#|$)' "$APP/assets/setup.ios.env" || echo "(none)"
-              echo '```'
-            else
-              echo "No setup.ios.env in the bundle: every diagnostic is off."
-            fi
-          } | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
-          # Only when the overlay asks for diagnostics: a ref built before they
-          # existed (source-ref) packages without them and must still pass.
-          # The executable is stripped, but string literals survive.
-          if [ -f "$APP/assets/setup.ios.env" ] && grep -Eq '^[[:space:]]*LAWN_IOS_DIAG=[1-9a-z]' "$APP/assets/setup.ios.env"; then
-            for option in LAWN_IOS_DIAG LAWN_IOS_DIAG_DUMP_FRAME; do
-              if ! strings -a "$APP/LawnTV" | grep -q "$option"; then
-                echo "ERROR: setup.ios.env enables the diagnostics but the executable does not carry $option"
-                exit 1
-              fi
-            done
-            echo "diagnostics code present in the executable"
-          fi
-
-      - name: Firma ad-hoc e IPA
-        run: |
-          codesign --force --deep --sign - --timestamp=none "$APP"
-          codesign --verify --deep --strict "$APP"
-          zip -qry "$IPA_NAME" Payload
-          ls -la "$IPA_NAME"
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: LawnTV-unsigned-ipa
-          path: ${{ env.IPA_NAME }}
 
   release:
     name: Release (PvZ AndroidTV Decomp)
