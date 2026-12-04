@@ -31,6 +31,10 @@ on:
           - normal
           - 2pak
         default: normal
+      notes:
+        description: 'Cambios para el aviso de Discord (en blanco: la lista de commits desde la release anterior)'
+        required: false
+        default: ''
   push:
     branches: [ "main" ]
     tags: [ "*" ]
@@ -464,12 +468,19 @@ jobs:
           mkdir -p version-stamp
           git log -1 --format='%ct %h' > version-stamp/version.txt
           cat version-stamp/version.txt
+          # For the Discord notice of the release job: the build number the game shows (commit count), and the commits
+          # since the build the current release was made from (its version.txt, read before this run replaces it).
+          git rev-list --count HEAD > version-stamp/build-number.txt
+          PREV=$(curl -sfL "https://github.com/${{ github.repository }}/releases/download/androidtv-latest/version.txt" | awk '{print $2}' || true)
+          if [ -n "$PREV" ] && git cat-file -e "$PREV^{commit}" 2>/dev/null; then RANGE="$PREV..HEAD"; else RANGE="-15"; fi
+          git log $RANGE --no-merges --format='%s' | grep -v -i 'docs/estado.md' | head -40 > version-stamp/changes.txt || true
+          cat version-stamp/build-number.txt version-stamp/changes.txt
 
       - uses: actions/upload-artifact@v4
         if: matrix.preset == 'linux-x64-release'
         with:
           name: LawnTV-version
-          path: version-stamp/version.txt
+          path: version-stamp/
           if-no-files-found: error
 
       - uses: actions/upload-artifact@v4
@@ -681,6 +692,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    env:
+      DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
     steps:
       - name: Download All Artifacts
         uses: actions/download-artifact@v4
@@ -728,3 +741,40 @@ jobs:
           generate_release_notes: true
           draft: false
           prerelease: ${{ github.ref_type != 'tag' }}
+
+      # Discord: an embed with the changes and an @everyone ping, after the release is up. The text is the run's
+      # "notes" input; a push or an empty input sends the commit subjects since the previous release instead.
+      - name: Discord notice
+        if: env.DISCORD_WEBHOOK != ''
+        env:
+          NOTES: ${{ inputs.notes }}
+          RELEASE_URL: https://github.com/${{ github.repository }}/releases/tag/${{ github.ref_type == 'tag' && github.ref_name || 'androidtv-latest' }}
+          RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          python3 - <<'EOF' > discord.json
+          import json, os, time
+          v = 'artifacts/LawnTV-version/'
+          stamp = open(v + 'version.txt').read().split()
+          number = open(v + 'build-number.txt').read().strip()
+          when = time.strftime('%Y-%m-%d', time.gmtime(int(stamp[0])))
+          nl = chr(10)
+          # A one-line input can use a literal \n for its line breaks.
+          notes = os.environ.get('NOTES', '').strip().replace(chr(92) + 'n', nl)
+          if not notes:
+              lines = [l.strip() for l in open(v + 'changes.txt', encoding='utf-8') if l.strip()]
+              notes = nl.join('- ' + l for l in lines) or '- Correcciones menores.'
+          if len(notes) > 3900:
+              notes = notes[:3900].rsplit(nl, 1)[0] + nl + '...'
+          embed = {
+              'title': 'Nueva actualización de PvZ AdvanceTX',
+              'url': os.environ['RELEASE_URL'],
+              'description': notes,
+              'color': 0x5BC236,
+              'fields': [
+                  {'name': 'Versión', 'value': f'Compilación {number}, {when} ({stamp[1]})', 'inline': True},
+                  {'name': 'Descarga', 'value': f"[Release]({os.environ['RELEASE_URL']}) · [Compilación]({os.environ['RUN_URL']})", 'inline': True},
+              ],
+          }
+          print(json.dumps({'content': '@everyone', 'allowed_mentions': {'parse': ['everyone']}, 'embeds': [embed]}))
+          EOF
+          curl -sf -H 'Content-Type: application/json' -d @discord.json "$DISCORD_WEBHOOK" || echo "::warning::Discord notice failed"
