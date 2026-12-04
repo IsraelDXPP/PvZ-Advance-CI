@@ -199,6 +199,9 @@ jobs:
           for f in Shaders/*.scbp; do
             [ -e "$APP/assets/shaders/$(basename "$f")" ] || cp "$f" "$APP/assets/shaders/"
           done
+          # The repository's AdvanceTX strings win over the copy in the asset archive, so new keys ship with the code.
+          mkdir -p "$APP/assets/properties"
+          cp Tools/properties/AdvanceTXStrings.txt "$APP/assets/properties/AdvanceTXStrings.txt"
           # Config solo de iOS (setup.ios.env del repo fuente). Los refs viejos
           # que se compilan con source-ref todavia no traen el archivo.
           if [ -f ios/setup.ios.env ]; then
@@ -396,6 +399,9 @@ jobs:
           for f in Shaders/*.scbp; do
             [ -e "$STAGE/shaders/$(basename "$f")" ] || cp "$f" "$STAGE/shaders/"
           done
+          # The repository's AdvanceTX strings win over the copy in the asset archive, so new keys ship with the code.
+          mkdir -p "$STAGE/properties"
+          cp Tools/properties/AdvanceTXStrings.txt "$STAGE/properties/AdvanceTXStrings.txt"
           BIN="build/${{ matrix.preset }}/bin/Release"
           for ROOT in "$BIN" "$BIN/LawnTV.app/Contents/MacOS"; do
             if [ "$ROOT" != "$BIN" ] && [ ! -d "$ROOT" ]; then continue; fi
@@ -450,6 +456,21 @@ jobs:
               fi
               ;;
           esac
+
+      # The update notice (AdvanceTXUpdate) compares the build's commit time with this file of the release.
+      - name: Version stamp
+        if: matrix.preset == 'linux-x64-release'
+        run: |
+          mkdir -p version-stamp
+          git log -1 --format='%ct %h' > version-stamp/version.txt
+          cat version-stamp/version.txt
+
+      - uses: actions/upload-artifact@v4
+        if: matrix.preset == 'linux-x64-release'
+        with:
+          name: LawnTV-version
+          path: version-stamp/version.txt
+          if-no-files-found: error
 
       - uses: actions/upload-artifact@v4
         with:
@@ -587,6 +608,9 @@ jobs:
           for f in Shaders/*.scbp; do
             [ -e "$FILES_DIR/shaders/$(basename "$f")" ] || cp "$f" "$FILES_DIR/shaders/"
           done
+          # The repository's AdvanceTX strings win over the copy in the asset archive, so new keys ship with the code.
+          mkdir -p "$FILES_DIR/properties"
+          cp Tools/properties/AdvanceTXStrings.txt "$FILES_DIR/properties/AdvanceTXStrings.txt"
           echo "Estructura assets:"; ls -la "$ASSET_ROOT"
           echo "Archivos en files/:"; find "$ASSET_ROOT/files" -type f | wc -l
           echo "Tamanio total:"; du -sh "$ASSET_ROOT"
@@ -652,7 +676,8 @@ jobs:
     needs: ['desktop', 'android', 'ios']
     # Una corrida manual con el juego 2pak no publica la release "latest": esa
     # release es la compilacion con los assets normales.
-    if: (github.ref_type == 'tag' || github.ref == 'refs/heads/main') && inputs.assets != '2pak'
+    # Only a build of the source's main is published: main-changes is where work waits until it is ready.
+    if: (github.ref_type == 'tag' || github.ref == 'refs/heads/main') && inputs.assets != '2pak' && (inputs.source-ref || 'main') == 'main'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -690,6 +715,8 @@ jobs:
             cp "$apk" "release_files/${abi}.apk"
           done
           cp artifacts/LawnTV-unsigned-ipa/*.ipa release_files/LawnTV-ios-arm64-unsigned.ipa
+          # Read by the game's update notice: "<commit time> <short hash>" of the source that was built.
+          cp artifacts/LawnTV-version/version.txt release_files/version.txt
           ls -lh release_files/
 
       - name: Create Release
