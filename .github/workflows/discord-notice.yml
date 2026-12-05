@@ -1,0 +1,94 @@
+# Discord notice of a release: an embed with the changes and an @everyone ping to the DISCORD_WEBHOOK secret.
+# build-androidtv.yml calls it when a main build starts; run it by hand to send a notice again (for example after
+# deleting the previous message), giving the same notes and the build run's id for its link.
+name: Discord notice
+
+on:
+  workflow_call:
+    inputs:
+      notes:
+        type: string
+        required: false
+        default: ''
+      source-ref:
+        type: string
+        required: false
+        default: 'main'
+      run-id:
+        type: string
+        required: false
+        default: ''
+  workflow_dispatch:
+    inputs:
+      notes:
+        description: 'Cambios para el aviso de Discord (en blanco: la lista de commits desde la release anterior)'
+        required: false
+        default: ''
+      source-ref:
+        description: 'Branch or tag of IsraelDXPP/PvZ-AdvanceTX the notice is about'
+        required: false
+        default: 'main'
+      run-id:
+        description: 'Id of the build run for the notice link (blank: this run)'
+        required: false
+        default: ''
+
+jobs:
+  notice:
+    name: Discord notice
+    runs-on: ubuntu-latest
+    env:
+      DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
+    steps:
+      - uses: actions/checkout@v6
+        if: env.DISCORD_WEBHOOK != ''
+        with:
+          repository: IsraelDXPP/PvZ-AdvanceTX
+          token: ${{ secrets.ANDROIDTV_SOURCE_TOKEN || secrets.PRIVATE_SOURCE_TOKEN || github.token }}
+          ref: ${{ inputs.source-ref || 'main' }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Discord notice
+        if: env.DISCORD_WEBHOOK != ''
+        env:
+          NOTES: ${{ inputs.notes }}
+          RELEASE_URL: https://github.com/${{ github.repository }}/releases/tag/${{ github.ref_type == 'tag' && github.ref_name || 'androidtv-latest' }}
+          RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ inputs.run-id || github.run_id }}
+        run: |
+          # The same values the desktop job's version stamp writes: commit time and hash, build number, and the
+          # commits since the build the current release was made from (a build run has not replaced it yet).
+          git log -1 --format='%ct %h' > version.txt
+          git rev-list --count HEAD > build-number.txt
+          PREV=$(curl -sfL "https://github.com/${{ github.repository }}/releases/download/androidtv-latest/version.txt" | awk '{print $2}' || true)
+          if [ -n "$PREV" ] && git cat-file -e "$PREV^{commit}" 2>/dev/null; then RANGE="$PREV..HEAD"; else RANGE="-15"; fi
+          git log $RANGE --no-merges --format='%s' | grep -v -i 'docs/estado.md' | head -40 > changes.txt || true
+          python3 - <<'EOF' > discord.json
+          import json, os, time
+          stamp = open('version.txt').read().split()
+          number = open('build-number.txt').read().strip()
+          when = time.strftime('%Y-%m-%d', time.gmtime(int(stamp[0])))
+          nl = chr(10)
+          # A one-line input can use a literal backslash-n for its line breaks.
+          notes = os.environ.get('NOTES', '').strip().replace(chr(92) + 'n', nl)
+          if not notes:
+              lines = [l.strip() for l in open('changes.txt', encoding='utf-8') if l.strip()]
+              notes = nl.join('- ' + l for l in lines) or '- Correcciones menores.'
+          if len(notes) > 3900:
+              notes = notes[:3900].rsplit(nl, 1)[0] + nl + '...'
+          embed = {
+              'title': 'Nueva actualización de PvZ AdvanceTX',
+              'url': os.environ['RELEASE_URL'],
+              'description': notes,
+              'color': 0x5BC236,
+              'fields': [
+                  {'name': 'Versión', 'value': f'Compilación {number}, {when} ({stamp[1]})', 'inline': True},
+                  {'name': 'Descarga', 'value': f"[Release]({os.environ['RELEASE_URL']}) · [Compilación]({os.environ['RUN_URL']}) (lista cuando termine la compilación)", 'inline': True},
+              ],
+          }
+          # The webhook's name and picture for this message (the app icon, .github/discord-avatar.png in this repository).
+          avatar = 'https://raw.githubusercontent.com/${{ github.repository }}/main/.github/discord-avatar.png'
+          print(json.dumps({'username': 'PvZ AdvanceTX', 'avatar_url': avatar, 'content': '@everyone',
+                            'allowed_mentions': {'parse': ['everyone']}, 'embeds': [embed]}))
+          EOF
+          curl -sf -H 'Content-Type: application/json' -d @discord.json "$DISCORD_WEBHOOK" || echo "::warning::Discord notice failed"
