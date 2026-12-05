@@ -12,8 +12,10 @@
 # Ese nombre va PRIMERO en cada checkout: PRIVATE_SOURCE_TOKEN solo alcanza a
 # PvZ-Advance y, al estar antes, lo capturaba y el fetch moria con 403.
 # (Settings > Secrets and variables > Actions). Para firmar el APK con una
-# clave propia, agregar ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD,
-# ANDROID_KEY_ALIAS y ANDROID_KEY_PASSWORD; sin ellas se usa la clave debug.
+# clave propia (la misma en cada release, para actualizar sin desinstalar),
+# agregar ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS
+# y ANDROID_KEY_PASSWORD, o los PVZA_* equivalentes (los que se usan hoy). Sin
+# clave el job de Android falla: no se publica ningun APK debug.
 
 name: CI build (PvZ-AdvanceTX)
 
@@ -628,12 +630,11 @@ jobs:
 
       - name: Firma (siempre)
         env:
-          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 || secrets.PVZA_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD || secrets.PVZA_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS || secrets.PVZA_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD || secrets.PVZA_KEY_PASSWORD }}
         run: |
-          mkdir -p "$HOME/.android"
           if [ -n "$KEYSTORE_BASE64" ]; then
             echo "$KEYSTORE_BASE64" | base64 -d > android/release.keystore
             {
@@ -643,17 +644,24 @@ jobs:
               echo "keyPassword=$KEY_PASSWORD"
             } > android/keystore.properties
           else
-            if [ ! -f "$HOME/.android/debug.keystore" ]; then
-              keytool -genkeypair -v -keystore "$HOME/.android/debug.keystore" \
-                -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
-                -storepass android -keypass android \
-                -dname "CN=Android Debug,O=Android,C=US" >/dev/null 2>&1
-            fi
+            echo "::error::No release keystore secret; a debug-signed APK cannot update an installed one"
+            exit 1
           fi
 
       - name: APK (release)
         working-directory: android
         run: sh ./gradlew :app:assembleRelease -PlawnAbis=${{ matrix.abi }} --no-daemon
+
+      - name: Check the APK signature
+        run: |
+          APK=$(ls android/app/build/outputs/apk/release/*.apk | head -n 1)
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
+          CERTS=$("$APKSIGNER" verify --print-certs "$APK")
+          echo "$CERTS" | grep -i 'certificate'
+          if echo "$CERTS" | grep -q 'CN=Android Debug'; then
+            echo "ERROR: the APK is signed with a debug key: $APK"
+            exit 1
+          fi
 
       - name: Check that the APK has no debug symbols
         run: |
