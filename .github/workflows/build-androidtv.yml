@@ -739,7 +739,10 @@ jobs:
                   {'name': 'Descarga', 'value': f"[Release]({os.environ['RELEASE_URL']}) · [Compilación]({os.environ['RUN_URL']}) (lista cuando termine la compilación)", 'inline': True},
               ],
           }
-          print(json.dumps({'content': '@everyone', 'allowed_mentions': {'parse': ['everyone']}, 'embeds': [embed]}))
+          # The webhook's name and picture for this message (the app icon, .github/discord-avatar.png in this repository).
+          avatar = 'https://raw.githubusercontent.com/${{ github.repository }}/main/.github/discord-avatar.png'
+          print(json.dumps({'username': 'PvZ AdvanceTX', 'avatar_url': avatar, 'content': '@everyone',
+                            'allowed_mentions': {'parse': ['everyone']}, 'embeds': [embed]}))
           EOF
           curl -sf -H 'Content-Type: application/json' -d @discord.json "$DISCORD_WEBHOOK" || echo "::warning::Discord notice failed"
 
