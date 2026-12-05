@@ -14,8 +14,8 @@
 # (Settings > Secrets and variables > Actions). Para firmar el APK con una
 # clave propia (la misma en cada release, para actualizar sin desinstalar),
 # agregar ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS
-# y ANDROID_KEY_PASSWORD, o los PVZA_* equivalentes (los que se usan hoy). Sin
-# clave el job de Android falla: no se publica ningun APK debug.
+# y ANDROID_KEY_PASSWORD (clave propia de AdvanceTX). Sin clave el job de
+# Android falla: no se publica ningun APK debug.
 
 name: CI build (PvZ-AdvanceTX)
 
@@ -630,10 +630,10 @@ jobs:
 
       - name: Firma (siempre)
         env:
-          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 || secrets.PVZA_KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD || secrets.PVZA_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS || secrets.PVZA_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD || secrets.PVZA_KEY_PASSWORD }}
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           if [ -n "$KEYSTORE_BASE64" ]; then
             echo "$KEYSTORE_BASE64" | base64 -d > android/release.keystore
