@@ -1,4 +1,5 @@
 # Discord notice of a release: an embed with the changes and an @everyone ping to the DISCORD_WEBHOOK secret.
+# The embed has no link to the release (owner request), only to the build run.
 # build-androidtv.yml calls it when a main build starts; run it by hand to send a notice again (for example after
 # deleting the previous message), giving the same notes and the build run's id for its link.
 name: Discord notice
@@ -53,7 +54,6 @@ jobs:
         if: env.DISCORD_WEBHOOK != ''
         env:
           NOTES: ${{ inputs.notes }}
-          RELEASE_URL: https://github.com/${{ github.repository }}/releases/tag/${{ github.ref_type == 'tag' && github.ref_name || 'androidtv-latest' }}
           RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ inputs.run-id || github.run_id }}
         run: |
           # The same values the desktop job's version stamp writes: commit time and hash, build number, and the
@@ -78,12 +78,11 @@ jobs:
               notes = notes[:3900].rsplit(nl, 1)[0] + nl + '...'
           embed = {
               'title': 'Nueva actualización de PvZ AdvanceTX',
-              'url': os.environ['RELEASE_URL'],
               'description': notes,
               'color': 0x5BC236,
               'fields': [
                   {'name': 'Versión', 'value': f'Compilación {number}, {when} ({stamp[1]})', 'inline': True},
-                  {'name': 'Descarga', 'value': f"[Release]({os.environ['RELEASE_URL']}) · [Compilación]({os.environ['RUN_URL']}) (lista cuando termine la compilación)", 'inline': True},
+                  {'name': 'Compilación', 'value': f"[Ver compilación]({os.environ['RUN_URL']})", 'inline': True},
               ],
           }
           # The webhook's name and picture for this message (the app icon, .github/discord-avatar.png in this repository).
