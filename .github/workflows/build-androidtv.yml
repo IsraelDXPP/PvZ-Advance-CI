@@ -53,8 +53,8 @@ jobs:
     name: ios-arm64
     runs-on: macos-15
     env:
-      IPA_NAME: LawnTV-unsigned.ipa
-      APP: Payload/LawnTV.app
+      IPA_NAME: AdvanceTX-unsigned.ipa
+      APP: Payload/AdvanceTX.app
       DEPLOYMENT_TARGET: '15.0'
     steps:
       - uses: actions/checkout@v6
@@ -108,23 +108,23 @@ jobs:
 
       - name: Empaquetar .app
         run: |
-          APP_BUNDLE=build/ios-arm64-release/bin/Release/LawnTV.app
+          APP_BUNDLE=build/ios-arm64-release/bin/Release/AdvanceTX.app
           if [ ! -d "$APP_BUNDLE" ]; then
             echo "ERROR: No existe el bundle $APP_BUNDLE"
             ls -la build/ios-arm64-release/bin/Release/
             exit 1
           fi
-          EXE="$APP_BUNDLE/LawnTV"
+          EXE="$APP_BUNDLE/AdvanceTX"
           file "$EXE"
           nm "$EXE" | grep -Eq ' [Tt] _main$| [Tt] _SDL_main$' || (echo "FALTA main/SDL_main" && exit 1)
           rm -rf Payload
-          APP=Payload/LawnTV.app
+          APP=Payload/AdvanceTX.app
           mkdir -p "$APP/Base.lproj"
           # Copiar el ejecutable al nuevo bundle
-          cp "$EXE" "$APP/LawnTV"
+          cp "$EXE" "$APP/AdvanceTX"
           # The IPA is published: remove local and debug symbols before signing.
-          strip -x -S "$APP/LawnTV"
-          if xcrun dyld_info -exports "$APP/LawnTV" | grep -q '__Z'; then
+          strip -x -S "$APP/AdvanceTX"
+          if xcrun dyld_info -exports "$APP/AdvanceTX" | grep -q '__Z'; then
             echo "ERROR: the IPA executable exports C++ symbols"
             exit 1
           fi
@@ -236,7 +236,7 @@ jobs:
           # The executable is stripped, but string literals survive.
           if [ -f "$APP/assets/setup.ios.env" ] && grep -Eq '^[[:space:]]*LAWN_IOS_DIAG=[1-9a-z]' "$APP/assets/setup.ios.env"; then
             for option in LAWN_IOS_DIAG LAWN_IOS_DIAG_DUMP_FRAME; do
-              if ! strings -a "$APP/LawnTV" | grep -q "$option"; then
+              if ! strings -a "$APP/AdvanceTX" | grep -q "$option"; then
                 echo "ERROR: setup.ios.env enables the diagnostics but the executable does not carry $option"
                 exit 1
               fi
@@ -253,7 +253,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: LawnTV-unsigned-ipa
+          name: AdvanceTX-unsigned-ipa
           path: ${{ env.IPA_NAME }}
 
   desktop:
@@ -409,7 +409,7 @@ jobs:
           mkdir -p "$STAGE/properties"
           cp Tools/properties/AdvanceTXStrings.txt "$STAGE/properties/AdvanceTXStrings.txt"
           BIN="build/${{ matrix.preset }}/bin/Release"
-          for ROOT in "$BIN" "$BIN/LawnTV.app/Contents/MacOS"; do
+          for ROOT in "$BIN" "$BIN/AdvanceTX.app/Contents/MacOS"; do
             if [ "$ROOT" != "$BIN" ] && [ ! -d "$ROOT" ]; then continue; fi
             FILES="$ROOT/assets/files"
             # Solo se reemplaza la carpeta de recursos: un setup.env que viaje al lado se conserva.
@@ -435,7 +435,7 @@ jobs:
               ;;
             macOS)
               xcrun -f dyld_info > /dev/null
-              for exe in "$DIR/LawnTV" "$DIR/LawnTV.app/Contents/MacOS/LawnTV"; do
+              for exe in "$DIR/AdvanceTX" "$DIR/AdvanceTX.app/Contents/MacOS/AdvanceTX"; do
                 if [ -f "$exe" ]; then
                   strip -x -S "$exe"
                   if xcrun dyld_info -exports "$exe" | grep -q '__Z'; then
@@ -446,17 +446,17 @@ jobs:
               done
               ;;
             Linux)
-              if [ -f "$DIR/LawnTV" ]; then
-                strip --strip-unneeded "$DIR/LawnTV"
-                if nm -D --defined-only "$DIR/LawnTV" | grep -Eq ' (LawnApp|LawnTV|Sexy|Tod|Zombatar|Reanimation|SeedPacket|bgfx)'; then
-                  echo "ERROR: $DIR/LawnTV exports game symbols"
-                  nm -D --defined-only "$DIR/LawnTV" | grep -E ' (LawnApp|LawnTV|Sexy|Tod|Zombatar|Reanimation|SeedPacket|bgfx)' | head -n 20
+              if [ -f "$DIR/AdvanceTX" ]; then
+                strip --strip-unneeded "$DIR/AdvanceTX"
+                if nm -D --defined-only "$DIR/AdvanceTX" | grep -Eq ' (LawnApp|AdvanceTX|Sexy|Tod|Zombatar|Reanimation|SeedPacket|bgfx)'; then
+                  echo "ERROR: $DIR/AdvanceTX exports game symbols"
+                  nm -D --defined-only "$DIR/AdvanceTX" | grep -E ' (LawnApp|AdvanceTX|Sexy|Tod|Zombatar|Reanimation|SeedPacket|bgfx)' | head -n 20
                   exit 1
                 fi
-                COUNT=$(nm -D --defined-only "$DIR/LawnTV" | wc -l)
+                COUNT=$(nm -D --defined-only "$DIR/AdvanceTX" | wc -l)
                 if [ "$COUNT" -gt 100 ]; then
-                  echo "ERROR: $DIR/LawnTV exports $COUNT dynamic symbols"
-                  nm -D --defined-only "$DIR/LawnTV" | head -n 20
+                  echo "ERROR: $DIR/AdvanceTX exports $COUNT dynamic symbols"
+                  nm -D --defined-only "$DIR/AdvanceTX" | head -n 20
                   exit 1
                 fi
               fi
@@ -481,13 +481,13 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: matrix.preset == 'linux-x64-release'
         with:
-          name: LawnTV-version
+          name: AdvanceTX-version
           path: version-stamp/
           if-no-files-found: error
 
       - uses: actions/upload-artifact@v4
         with:
-          name: LawnTV-${{ matrix.preset }}
+          name: AdvanceTX-${{ matrix.preset }}
           path: |
             build/${{ matrix.preset }}/bin/Release/
             !build/${{ matrix.preset }}/bin/Release/**/*.pdb
@@ -686,7 +686,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: LawnTV-android-${{ matrix.abi }}
+          name: AdvanceTX-android-${{ matrix.abi }}
           path: android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
 
@@ -735,19 +735,19 @@ jobs:
         run: |
           mkdir release_files
           # Escritorio: una carpeta por preset (ejecutable + dependencias, sin assets)
-          for dir in artifacts/LawnTV-*-release; do
+          for dir in artifacts/AdvanceTX-*-release; do
             [ -d "$dir" ] || continue
             name=$(basename "$dir")
             (cd "$dir" && zip -qr "$GITHUB_WORKSPACE/release_files/${name}.zip" .)
           done
-          for apk in artifacts/LawnTV-android-*/*.apk; do
+          for apk in artifacts/AdvanceTX-android-*/*.apk; do
             [ -f "$apk" ] || continue
             abi=$(basename "$(dirname "$apk")")
             cp "$apk" "release_files/${abi}.apk"
           done
-          cp artifacts/LawnTV-unsigned-ipa/*.ipa release_files/LawnTV-ios-arm64-unsigned.ipa
+          cp artifacts/AdvanceTX-unsigned-ipa/*.ipa release_files/AdvanceTX-ios-arm64-unsigned.ipa
           # Read by the game's update notice: "<commit time> <short hash>" of the source that was built.
-          cp artifacts/LawnTV-version/version.txt release_files/version.txt
+          cp artifacts/AdvanceTX-version/version.txt release_files/version.txt
           ls -lh release_files/
 
       - name: Create Release

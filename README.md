@@ -7,7 +7,7 @@ source repository out (`SOURCE_REPO`) and build it.
 | Workflow | Builds |
 | --- | --- |
 | `.github/workflows/build-androidtv.yml` | Windows, macOS, Linux, Android, iOS (unsigned IPA) and the release |
-| `.github/workflows/build-lawntv-uwp.yml` | UWP |
+| `.github/workflows/build-advancetx-uwp.yml` | UWP |
 
 ## Keep it in sync with the source repository
 

@@ -14,10 +14,10 @@ on:
   push:
     branches: [main]
     paths:
-      - '.github/workflows/build-lawntv-uwp.yml'
+      - '.github/workflows/build-advancetx-uwp.yml'
 
 concurrency:
-  group: lawntv-uwp-${{ github.ref }}
+  group: advancetx-uwp-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -70,7 +70,7 @@ jobs:
         uses: actions/cache/restore@v5
         with:
           path: vcpkg
-          key: lawntv-uwp-vcpkg-repo-${{ hashFiles('uwp/vcpkg.json') }}
+          key: advancetx-uwp-vcpkg-repo-${{ hashFiles('uwp/vcpkg.json') }}
 
       - name: Use the project vcpkg baseline
         shell: bash
@@ -100,25 +100,25 @@ jobs:
           path: |
             vcpkg-cache
             vcpkg_installed/xbox-uwp-x64-release
-          key: lawntv-uwp-x64-release-v3-${{ hashFiles('uwp/vcpkg.json', 'cmake/triplets/lawn-x64-uwp.cmake') }}
+          key: advancetx-uwp-x64-release-v3-${{ hashFiles('uwp/vcpkg.json', 'cmake/triplets/lawn-x64-uwp.cmake') }}
           restore-keys: |
-            lawntv-uwp-x64-release-v3-
-            lawntv-uwp-x64-release-v2-
+            advancetx-uwp-x64-release-v3-
+            advancetx-uwp-x64-release-v2-
 
       - name: Restore incremental UWP build
         id: uwp-build
         uses: actions/cache/restore@v5
         with:
           path: build/xbox-uwp-x64-release
-          key: lawntv-uwp-build-v2-${{ hashFiles('CMakeLists.txt', 'CMakePresets.json', 'cmake/**', 'Lawn/**', 'Sexy/**', 'TodLib/**', 'uwp/**', 'Shaders/**') }}-${{ github.run_id }}
+          key: advancetx-uwp-build-v2-${{ hashFiles('CMakeLists.txt', 'CMakePresets.json', 'cmake/**', 'Lawn/**', 'Sexy/**', 'TodLib/**', 'uwp/**', 'Shaders/**') }}-${{ github.run_id }}
           restore-keys: |
-            lawntv-uwp-build-v2-${{ hashFiles('CMakeLists.txt', 'CMakePresets.json', 'cmake/**', 'Lawn/**', 'Sexy/**', 'TodLib/**', 'uwp/**', 'Shaders/**') }}-
-            lawntv-uwp-build-v2-
+            advancetx-uwp-build-v2-${{ hashFiles('CMakeLists.txt', 'CMakePresets.json', 'cmake/**', 'Lawn/**', 'Sexy/**', 'TodLib/**', 'uwp/**', 'Shaders/**') }}-
+            advancetx-uwp-build-v2-
 
       - name: Restore tracked source timestamps
         shell: pwsh
         env:
-          CURRENT_BUILD_PREFIX: lawntv-uwp-build-v2-${{ hashFiles('CMakeLists.txt', 'CMakePresets.json', 'cmake/**', 'Lawn/**', 'Sexy/**', 'TodLib/**', 'uwp/**', 'Shaders/**') }}-
+          CURRENT_BUILD_PREFIX: advancetx-uwp-build-v2-${{ hashFiles('CMakeLists.txt', 'CMakePresets.json', 'cmake/**', 'Lawn/**', 'Sexy/**', 'TodLib/**', 'uwp/**', 'Shaders/**') }}-
           RESTORED_BUILD_KEY: ${{ steps.uwp-build.outputs.cache-matched-key }}
         run: |
           @'
@@ -150,7 +150,7 @@ jobs:
                   stamp = mtimes.get(name, head_time)
                   os.utime(path, (stamp, stamp))
 
-          marker = pathlib.Path("build/xbox-uwp-x64-release/.lawntv-source-commit")
+          marker = pathlib.Path("build/xbox-uwp-x64-release/.advancetx-source-commit")
           restored_key = os.environ.get("RESTORED_BUILD_KEY", "")
           exact_source = restored_key.startswith(os.environ["CURRENT_BUILD_PREFIX"])
           changed = set()
@@ -201,7 +201,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path build/xbox-uwp-x64-release | Out-Null
-          git rev-parse HEAD | Set-Content -NoNewline -Encoding ascii build/xbox-uwp-x64-release/.lawntv-source-commit
+          git rev-parse HEAD | Set-Content -NoNewline -Encoding ascii build/xbox-uwp-x64-release/.advancetx-source-commit
 
       - name: Save incremental UWP build
         if: always()
@@ -215,8 +215,8 @@ jobs:
         env:
           GAME_ASSETS_URL: ${{ vars.GAME_ASSETS_URL || 'https://github.com/IsraelDXPP/PvZ-Advance-Assets/archive/refs/heads/main.tar.gz' }}
         run: |
-          $archive = Join-Path $env:RUNNER_TEMP 'lawntv-assets.tar.gz'
-          $expanded = Join-Path $env:RUNNER_TEMP 'lawntv-assets-expanded'
+          $archive = Join-Path $env:RUNNER_TEMP 'advancetx-assets.tar.gz'
+          $expanded = Join-Path $env:RUNNER_TEMP 'advancetx-assets-expanded'
           New-Item -ItemType Directory -Force -Path $expanded | Out-Null
           curl.exe -L --fail --silent --show-error $env:GAME_ASSETS_URL -o $archive
           # The archive of the assets branch has one top directory; strip it so the
@@ -259,7 +259,7 @@ jobs:
           $build = 'build/xbox-uwp-x64-release'
           $payload = 'appx'
           New-Item -ItemType Directory -Force -Path $payload | Out-Null
-          Copy-Item "$build/bin/Release/LawnTV.exe" $payload
+          Copy-Item "$build/bin/Release/AdvanceTX.exe" $payload
           Copy-Item "$build/uwp/Package.appxmanifest" "$payload/AppxManifest.xml"
           Copy-Item -Recurse "$build/uwp/Assets" "$payload/Assets"
           # AppX paths are case-insensitive. Package logos already occupy
@@ -281,13 +281,13 @@ jobs:
             Where-Object { $_.Name -match 'x64' -and $_.Name -notmatch 'Debug|UWPDesktop' } |
             Sort-Object LastWriteTime -Descending | Select-Object -First 1
           if (-not $vclibs) {
-            $download = Join-Path $env:RUNNER_TEMP 'lawntv-vclibs-download'
+            $download = Join-Path $env:RUNNER_TEMP 'advancetx-vclibs-download'
             winget download --id Microsoft.VCLibs.14 -e --architecture x64 `
               --accept-source-agreements --download-directory $download | Out-Null
             $archive = Get-ChildItem $download -Recurse -Filter *.zip -ErrorAction SilentlyContinue |
               Select-Object -First 1
             if ($archive) {
-              $expanded = Join-Path $env:RUNNER_TEMP 'lawntv-vclibs-expanded'
+              $expanded = Join-Path $env:RUNNER_TEMP 'advancetx-vclibs-expanded'
               Expand-Archive -LiteralPath $archive.FullName -DestinationPath $expanded -Force
               $vclibs = Get-ChildItem $expanded -Recurse -Filter 'Microsoft.VCLibs.140.00_*.appx' |
                 Where-Object { $_.Name -match 'x64' -and $_.Name -notmatch 'Debug|UWPDesktop' } |
@@ -295,7 +295,7 @@ jobs:
             }
           }
           if (-not $vclibs) { throw 'Microsoft.VCLibs x64 UWP framework package not found' }
-          $crt = Join-Path $env:RUNNER_TEMP 'lawntv-vclibs'
+          $crt = Join-Path $env:RUNNER_TEMP 'advancetx-vclibs'
           Expand-Archive -LiteralPath $vclibs.FullName -DestinationPath $crt -Force
           @('vcruntime140_app.dll', 'vcruntime140_1_app.dll', 'msvcp140_app.dll',
             'msvcp140_1_app.dll', 'msvcp140_2_app.dll', 'concrt140_app.dll',
@@ -308,8 +308,8 @@ jobs:
       - name: Pack and sign AppX
         shell: pwsh
         env:
-          LAWNTV_UWP_SIGN_PFX: ${{ secrets.LAWNTV_UWP_SIGN_PFX }}
-          LAWNTV_UWP_SIGN_PASS: ${{ secrets.LAWNTV_UWP_SIGN_PASS }}
+          ADVANCETX_UWP_SIGN_PFX: ${{ secrets.ADVANCETX_UWP_SIGN_PFX }}
+          ADVANCETX_UWP_SIGN_PASS: ${{ secrets.ADVANCETX_UWP_SIGN_PASS }}
         run: |
           $sdk = 'C:\Program Files (x86)\Windows Kits\10\bin'
           $makeappx = Get-ChildItem $sdk -Recurse -Filter makeappx.exe |
@@ -322,25 +322,25 @@ jobs:
           $name = $manifest.Package.Identity.Name
           $publisher = $manifest.Package.Identity.Publisher
           $version = $manifest.Package.Identity.Version
-          $appx = "LawnTV-UWP_${version}_x64.appx"
+          $appx = "AdvanceTX-UWP_${version}_x64.appx"
           & $makeappx.FullName pack /d appx /p $appx /o
           if ($LASTEXITCODE -ne 0) { throw 'makeappx failed' }
 
-          $password = $env:LAWNTV_UWP_SIGN_PASS
-          if ($env:LAWNTV_UWP_SIGN_PFX) {
-            [IO.File]::WriteAllBytes('lawntv-sign.pfx', [Convert]::FromBase64String($env:LAWNTV_UWP_SIGN_PFX))
+          $password = $env:ADVANCETX_UWP_SIGN_PASS
+          if ($env:ADVANCETX_UWP_SIGN_PFX) {
+            [IO.File]::WriteAllBytes('advancetx-sign.pfx', [Convert]::FromBase64String($env:ADVANCETX_UWP_SIGN_PFX))
           } else {
             $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject $publisher -CertStoreLocation Cert:\CurrentUser\My
             $password = [Guid]::NewGuid().ToString('N')
             $secure = ConvertTo-SecureString $password -AsPlainText -Force
-            Export-PfxCertificate -Cert $cert -FilePath lawntv-sign.pfx -Password $secure -Force | Out-Null
-            Export-Certificate -Cert $cert -FilePath LawnTV-UWP-Dev.cer -Type CERT | Out-Null
+            Export-PfxCertificate -Cert $cert -FilePath advancetx-sign.pfx -Password $secure -Force | Out-Null
+            Export-Certificate -Cert $cert -FilePath AdvanceTX-UWP-Dev.cer -Type CERT | Out-Null
           }
-          & $signtool.FullName sign /f lawntv-sign.pfx /p $password /fd SHA256 /a $appx
+          & $signtool.FullName sign /f advancetx-sign.pfx /p $password /fd SHA256 /a $appx
           if ($LASTEXITCODE -ne 0) { throw 'signtool failed' }
           New-Item -ItemType Directory -Force artifacts | Out-Null
           Copy-Item $appx artifacts/
-          Copy-Item LawnTV-UWP-Dev.cer artifacts/ -ErrorAction SilentlyContinue
+          Copy-Item AdvanceTX-UWP-Dev.cer artifacts/ -ErrorAction SilentlyContinue
           Copy-Item uwp/README.md artifacts/
 
       - name: Reject debug symbols
@@ -356,6 +356,6 @@ jobs:
       - name: Upload signed complete-game package
         uses: actions/upload-artifact@v4
         with:
-          name: LawnTV-xbox-uwp-complete-x64
+          name: AdvanceTX-xbox-uwp-complete-x64
           path: artifacts/
           if-no-files-found: error
