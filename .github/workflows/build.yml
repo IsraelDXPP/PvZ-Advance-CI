@@ -423,13 +423,14 @@ jobs:
       shell: pwsh
       run: |
         $bt = "${{ inputs.build-type || 'Release' }}"
-        cmake -G "Ninja" -B build -DCMAKE_BUILD_TYPE=$bt -DCONSOLE=OFF -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows-static
-        cmake --build build
+        # Visual Studio generator: Ninja chokes on the rules.ninja written for VS 2026
+        cmake -B build -A x64 -DCONSOLE=OFF -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows-static
+        cmake --build build --config $bt --parallel
 
         New-Item -ItemType Directory -Force -Path dist | Out-Null
-        Copy-Item build/pvz-advance.exe dist/
+        Copy-Item build/$bt/pvz-advance.exe dist/
         # Stage PDB symbols when produced (RelWithDebInfo/Debug) for crash-dump analysis
-        Copy-Item build/*.pdb dist/ -ErrorAction SilentlyContinue
+        Copy-Item build/$bt/*.pdb dist/ -ErrorAction SilentlyContinue
 
     - name: Upload Artifact
       uses: actions/upload-artifact@v7
@@ -480,13 +481,14 @@ jobs:
       shell: pwsh
       run: |
         $bt = "${{ inputs.build-type || 'Release' }}"
-        cmake -G "Ninja" -B build -DCMAKE_BUILD_TYPE=$bt -DCONSOLE=OFF -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x86-windows-static
-        cmake --build build
+        # Visual Studio generator: Ninja chokes on the rules.ninja written for VS 2026
+        cmake -B build -A Win32 -DCONSOLE=OFF -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x86-windows-static
+        cmake --build build --config $bt --parallel
 
         New-Item -ItemType Directory -Force -Path dist | Out-Null
-        Copy-Item build/pvz-advance.exe dist/
+        Copy-Item build/$bt/pvz-advance.exe dist/
         # Stage PDB symbols when produced (RelWithDebInfo/Debug) for crash-dump analysis
-        Copy-Item build/*.pdb dist/ -ErrorAction SilentlyContinue
+        Copy-Item build/$bt/*.pdb dist/ -ErrorAction SilentlyContinue
 
     - name: Upload Artifact
       uses: actions/upload-artifact@v7
@@ -1052,7 +1054,7 @@ jobs:
 
   build-ios-ipad-mini-1:
     name: Build for iOS armv7 (iPad mini 1 / A5 chip)
-    runs-on: macos-14
+    runs-on: macos-15
     env:
       IOS10_SDK_TAG: iPhoneOS10.3.sdk
       IOS10_SDK_REPO: theos/sdks
@@ -1069,8 +1071,8 @@ jobs:
       with:
         key: ${{ runner.os }}-ios-ipadmini1
 
-    - name: Select Xcode 15
-      run: sudo xcode-select -s /Applications/Xcode_15.4.app/Contents/Developer
+    - name: Select Xcode 16
+      run: sudo xcode-select -s /Applications/Xcode_16.4.app/Contents/Developer
 
     - name: Install Ninja
       run: brew install ninja
