@@ -3,7 +3,7 @@
 #
 # Triggers:
 #   - repository_dispatch (event type: deploy-wasm, optional client_payload.source-ref)
-#   - workflow_dispatch (manual, optional source-ref, default widescreen-mp)
+#   - workflow_dispatch (manual, optional source-ref, default widescreen)
 #   - schedule (every 6h; skips the build when the deployed SHA is current)
 #
 # Requires the DEPLOY_TOKEN secret (PAT with contents:write on the
@@ -20,7 +20,7 @@ on:
       source-ref:
         description: 'Branch or tag of the source repo to build'
         required: false
-        default: 'widescreen-mp'
+        default: 'widescreen'
       force:
         description: 'Rebuild even if the deployed SHA is current'
         required: false
@@ -35,7 +35,7 @@ concurrency:
 env:
   SOURCE_REPO: IsraelDXPP/PvZ-Advance
   WASM_REPO: IsraelDXPP/pvz-advance-wasm
-  DEFAULT_REF: widescreen-mp
+  DEFAULT_REF: widescreen
 
 jobs:
   deploy-wasm:
@@ -96,43 +96,15 @@ jobs:
         sudo apt-get update
         sudo apt-get install -y ninja-build
 
-    - name: Build libopenmpt for Emscripten
-      if: steps.deployed.outputs.skip != 'true'
-      run: |
-        SYSROOT="$(em-config EMSCRIPTEN_ROOT)/cache/sysroot"
-        OPENMPT_TAG=$(git ls-remote --tags https://github.com/OpenMPT/openmpt.git 'refs/tags/libopenmpt-*' \
-          | sed 's|.*refs/tags/libopenmpt-||' \
-          | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1 || true)
-        if [ -z "$OPENMPT_TAG" ]; then
-          OPENMPT_TAG="0.8.4" # Fallback to a known stable version if tag retrieval fails
-        fi
-        echo "Using libopenmpt version: $OPENMPT_TAG"
-        git clone --depth=1 --branch "libopenmpt-${OPENMPT_TAG}" https://github.com/OpenMPT/openmpt.git /tmp/libopenmpt-src
-        cd /tmp/libopenmpt-src
-        emmake make CONFIG=emscripten \
-          STATIC_LIB=1 SHARED_LIB=0 \
-          EXAMPLES=0 OPENMPT123=0 TEST=0 \
-          NO_ZLIB=1 NO_MPG123=1 NO_OGG=1 NO_VORBIS=1 NO_VORBISFILE=1 \
-          NO_PORTAUDIO=1 NO_PORTAUDIOCPP=1 NO_PULSEAUDIO=1 \
-          NO_SDL2=1 NO_FLAC=1 NO_SNDFILE=1 \
-          -j$(nproc)
-        emmake make CONFIG=emscripten \
-          STATIC_LIB=1 SHARED_LIB=0 \
-          EXAMPLES=0 OPENMPT123=0 TEST=0 \
-          PREFIX="${SYSROOT}" install
-
     - name: Build PvZ-Advance for WebAssembly
       if: steps.deployed.outputs.skip != 'true'
+      # -Oz: smaller binary (harder to skim than -O3 output). It must go in
+      # CMAKE_*_FLAGS_RELEASE: plain CMAKE_CXX_FLAGS loses against the -O3 that
+      # Release appends. --closure 1 minifies the JS glue.
       run: |
-        mkdir build-wasm
-        # -Oz: smaller binary (harder to skim than -O3 output). NOTE: it must
-        # go in CMAKE_*_FLAGS_RELEASE: plain CMAKE_CXX_FLAGS loses against the
-        # -O3 that the Release config appends after it.
-        # --closure 1: minify/mangle the JS glue with Closure.
-        emcmake cmake -G Ninja -B build-wasm -DCMAKE_BUILD_TYPE=Release \
+        ./wasm/build-wasm.sh --deps \
           -DCMAKE_C_FLAGS_RELEASE="-Oz" -DCMAKE_CXX_FLAGS_RELEASE="-Oz" \
           -DCMAKE_EXE_LINKER_FLAGS="--closure 1"
-        cmake --build build-wasm -j$(nproc)
 
     - name: Strip wasm metadata
       if: steps.deployed.outputs.skip != 'true'

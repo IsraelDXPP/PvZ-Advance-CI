@@ -19,7 +19,7 @@ on:
       source-ref:
         description: 'Branch or tag of the source repo to build'
         required: true
-        default: 'widescreen-mp'
+        default: 'widescreen'
       build-type:
         description: 'Build type for MSVC (cl) and PS4 (symbols for crash analysis)'
         required: false
@@ -62,13 +62,11 @@ jobs:
         pacman -S --noconfirm \
           cmake \
           libjpeg-turbo \
-          libogg \
           libopenmpt \
           libpng \
-          libvorbis \
-          mpg123 \
           ninja \
-          sdl2-compat \
+          sdl3 \
+          sdl3_mixer \
           sudo
 
     - name: Create Builder User
@@ -83,7 +81,7 @@ jobs:
 
     - name: Build PvZ-Advance
       run: |
-        sudo -u builder bash -lc '
+        sudo -u builder --preserve-env=CFLAGS,CXXFLAGS,LDFLAGS bash -lc '
           mkdir build
           cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=Release
           cmake --build build
@@ -102,7 +100,7 @@ jobs:
   build-linux-static:
     name: Build for Linux (x86_64, static)
     runs-on: ubuntu-latest
-    container: quay.io/pypa/manylinux_2_34_x86_64
+    container: quay.io/pypa/manylinux_2_34_x86_64 # Old glibc baseline with a recent toolchain
     steps:
     - uses: actions/checkout@v6
       with:
@@ -124,6 +122,7 @@ jobs:
           libXi-devel \
           libXrandr-devel \
           libXScrnSaver-devel \
+          libXtst-devel \
           libxkbcommon-devel \
           mesa-libGL-devel \
           nasm \
@@ -132,94 +131,145 @@ jobs:
           pkgconf-pkg-config \
           pulseaudio-libs-devel \
           wayland-devel \
-          wget \
           zlib-devel \
           zlib-static
 
     - name: Resolve Dep Versions
       run: |
-        SDL2_TAG=$(git ls-remote --tags https://github.com/libsdl-org/SDL.git 'refs/tags/release-2.*' \
+        SDL3_TAG=$(git ls-remote --tags https://github.com/libsdl-org/SDL.git 'refs/tags/release-3.*' \
           | sed 's|.*refs/tags/release-||' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1 || true)
-        if [ -z "$SDL2_TAG" ]; then
-          SDL2_TAG="2.32.10"
+        if [ -z "$SDL3_TAG" ]; then
+          SDL3_TAG="3.4.20" # Fallback to a known stable version if tag retrieval fails
         fi
-        echo "SDL2_TAG=$SDL2_TAG" >> "$GITHUB_ENV"
+        echo "SDL3_TAG=$SDL3_TAG" >> "$GITHUB_ENV"
+
+        SDL3_MIXER_TAG=$(git ls-remote --tags https://github.com/libsdl-org/SDL_mixer.git 'refs/tags/release-3.*' \
+          | sed 's|.*refs/tags/release-||' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1 || true)
+        if [ -z "$SDL3_MIXER_TAG" ]; then
+          SDL3_MIXER_TAG="3.2.4" # Fallback to a known stable version if tag retrieval fails
+        fi
+        echo "SDL3_MIXER_TAG=$SDL3_MIXER_TAG" >> "$GITHUB_ENV"
+
+        OGG_TAG=$(git ls-remote --tags https://github.com/xiph/ogg.git 'refs/tags/v*' \
+          | sed 's|.*refs/tags/v||' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1 || true)
+        if [ -z "$OGG_TAG" ]; then
+          OGG_TAG="1.3.6"
+        fi
+        echo "OGG_TAG=$OGG_TAG" >> "$GITHUB_ENV"
+
+        VORBIS_TAG=$(git ls-remote --tags https://github.com/xiph/vorbis.git 'refs/tags/v*' \
+          | sed 's|.*refs/tags/v||' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1 || true)
+        if [ -z "$VORBIS_TAG" ]; then
+          VORBIS_TAG="1.3.7"
+        fi
+        echo "VORBIS_TAG=$VORBIS_TAG" >> "$GITHUB_ENV"
 
         OPENMPT_TAG=$(git ls-remote --tags https://github.com/OpenMPT/openmpt.git 'refs/tags/libopenmpt-*' \
           | sed 's|.*refs/tags/libopenmpt-||' \
           | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1 || true)
         if [ -z "$OPENMPT_TAG" ]; then
-          OPENMPT_TAG="0.8.4"
+          OPENMPT_TAG="0.8.4" # Fallback to a known stable version if tag retrieval fails
         fi
         echo "OPENMPT_TAG=$OPENMPT_TAG" >> "$GITHUB_ENV"
-
-        MPG123_VERSION=$(wget -qO- https://sourceforge.net/projects/mpg123/best_release.json \
-          | grep -oE 'mpg123-[0-9]+\.[0-9]+\.[0-9]+' | head -1 | sed 's/mpg123-//' || true)
-        if [ -z "$MPG123_VERSION" ]; then
-          MPG123_VERSION="1.33.7"
-        fi
-        echo "MPG123_VERSION=$MPG123_VERSION" >> "$GITHUB_ENV"
 
         LIBPNG_VERSION=$(git ls-remote --tags https://github.com/pnggroup/libpng.git 'refs/tags/v1.6.*' \
           | sed 's|.*refs/tags/v||' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1 || true)
         if [ -z "$LIBPNG_VERSION" ]; then
-          LIBPNG_VERSION="1.6.58"
+          LIBPNG_VERSION="1.6.58" # Fallback to a known stable version if tag retrieval fails
         fi
         echo "LIBPNG_VERSION=$LIBPNG_VERSION" >> "$GITHUB_ENV"
 
         JPEG_TURBO_VERSION=$(git ls-remote --tags https://github.com/libjpeg-turbo/libjpeg-turbo.git 'refs/tags/[0-9]*' \
           | sed 's|.*refs/tags/||' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1 || true)
         if [ -z "$JPEG_TURBO_VERSION" ]; then
-          JPEG_TURBO_VERSION="3.1.3"
+          JPEG_TURBO_VERSION="3.1.3" # Fallback to a known stable version if tag retrieval fails
         fi
         echo "JPEG_TURBO_VERSION=$JPEG_TURBO_VERSION" >> "$GITHUB_ENV"
 
-        OGG_VERSION=$(git ls-remote --tags https://github.com/xiph/libogg.git 'refs/tags/v*' \
-          | sed 's|.*refs/tags/v||' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1 || true)
-        if [ -z "$OGG_VERSION" ]; then
-          OGG_VERSION="1.3.6"
-        fi
-        echo "OGG_VERSION=$OGG_VERSION" >> "$GITHUB_ENV"
-
-        VORBIS_VERSION=$(git ls-remote --tags https://github.com/xiph/vorbis.git 'refs/tags/v*' \
-          | sed 's|.*refs/tags/v||' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1 || true)
-        if [ -z "$VORBIS_VERSION" ]; then
-          VORBIS_VERSION="1.3.7"
-        fi
-        echo "VORBIS_VERSION=$VORBIS_VERSION" >> "$GITHUB_ENV"
-
-        echo "Using SDL2 $SDL2_TAG, libopenmpt $OPENMPT_TAG, mpg123 $MPG123_VERSION,"
-        echo "libpng $LIBPNG_VERSION, libjpeg-turbo $JPEG_TURBO_VERSION, libogg $OGG_VERSION, libvorbis $VORBIS_VERSION"
+        echo "Using SDL3 $SDL3_TAG, SDL3_mixer $SDL3_MIXER_TAG, libopenmpt $OPENMPT_TAG,"
+        echo "libpng $LIBPNG_VERSION, libjpeg-turbo $JPEG_TURBO_VERSION"
 
     - name: Restore Source-Built Deps Cache
       id: deps-cache
       uses: actions/cache/restore@v6
       with:
         path: ~/pvz-deps
-        key: linux-static-deps-v3-${{ env.SDL2_TAG }}-${{ env.OPENMPT_TAG }}-${{ env.MPG123_VERSION }}-${{ env.LIBPNG_VERSION }}-${{ env.JPEG_TURBO_VERSION }}-${{ env.OGG_VERSION }}-${{ env.VORBIS_VERSION }}
+        # Bump the -vN suffix when the dep build recipe changes
+        key: linux-static-deps-lto-v7-${{ env.SDL3_TAG }}-${{ env.SDL3_MIXER_TAG }}-${{ env.OGG_TAG }}-${{ env.VORBIS_TAG }}-${{ env.OPENMPT_TAG }}-${{ env.LIBPNG_VERSION }}-${{ env.JPEG_TURBO_VERSION }}
 
-    - name: Build SDL2 (static)
+    - name: Build SDL3 (static)
       if: steps.deps-cache.outputs.cache-hit != 'true'
       run: |
-        wget -q "https://github.com/libsdl-org/SDL/releases/download/release-${SDL2_TAG}/SDL2-${SDL2_TAG}.tar.gz"
-        tar xf "SDL2-${SDL2_TAG}.tar.gz"
-        cmake -G Ninja -B build-sdl2 \
+        git clone --depth=1 --branch "release-${SDL3_TAG}" https://github.com/libsdl-org/SDL.git sdl3-src
+        # Use SDL's built-in iconv for wider glibc compatibility, including glibc installs without iconv
+        cmake -G Ninja -B build-sdl3 \
           -DCMAKE_BUILD_TYPE=Release \
           -DCMAKE_INSTALL_PREFIX="$HOME/pvz-deps" \
           -DSDL_SHARED=OFF \
           -DSDL_STATIC=ON \
-          -DSDL_TEST=OFF \
+          -DSDL_TESTS=OFF \
           -DSDL_KMSDRM=OFF \
           -DSDL_JACK=OFF \
           -DSDL_SNDIO=OFF \
           -DSDL_DBUS=OFF \
           -DSDL_IBUS=OFF \
           -DSDL_LIBUDEV=OFF \
-          -DSDL_LIBSAMPLERATE=OFF \
           -DSDL_SYSTEM_ICONV=OFF \
-          "SDL2-${SDL2_TAG}"
-        cmake --build build-sdl2 -j$(nproc)
-        cmake --install build-sdl2
+          sdl3-src
+        cmake --build build-sdl3 -j$(nproc)
+        cmake --install build-sdl3
+
+    - name: Build Ogg and Vorbis (static)
+      if: steps.deps-cache.outputs.cache-hit != 'true'
+      run: |
+        echo "Using libogg $OGG_TAG and libvorbis $VORBIS_TAG"
+        git clone --depth=1 --branch "v${OGG_TAG}" https://github.com/xiph/ogg.git libogg-src
+        cmake -G Ninja -B build-libogg libogg-src \
+          -DCMAKE_BUILD_TYPE=Release \
+          -DCMAKE_INSTALL_PREFIX="$HOME/pvz-deps" \
+          -DBUILD_SHARED_LIBS=OFF \
+          -DBUILD_TESTING=OFF
+        cmake --build build-libogg -j$(nproc)
+        cmake --install build-libogg
+
+        git clone --depth=1 --branch "v${VORBIS_TAG}" https://github.com/xiph/vorbis.git libvorbis-src
+        cmake -G Ninja -B build-libvorbis libvorbis-src \
+          -DCMAKE_BUILD_TYPE=Release \
+          -DCMAKE_INSTALL_PREFIX="$HOME/pvz-deps" \
+          -DCMAKE_PREFIX_PATH="$HOME/pvz-deps" \
+          -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+          -DBUILD_SHARED_LIBS=OFF \
+          -DBUILD_TESTING=OFF
+        cmake --build build-libvorbis -j$(nproc)
+        cmake --install build-libvorbis
+
+    - name: Build SDL3_mixer (static)
+      if: steps.deps-cache.outputs.cache-hit != 'true'
+      run: |
+        git clone --depth=1 --branch "release-${SDL3_MIXER_TAG}" https://github.com/libsdl-org/SDL_mixer.git sdl3-mixer-src
+        cmake -G Ninja -B build-sdl3-mixer sdl3-mixer-src \
+          -DCMAKE_BUILD_TYPE=Release \
+          -DCMAKE_INSTALL_PREFIX="$HOME/pvz-deps" \
+          -DCMAKE_PREFIX_PATH="$HOME/pvz-deps" \
+          -DBUILD_SHARED_LIBS=OFF \
+          -DSDLMIXER_VENDORED=OFF \
+          -DSDLMIXER_DEPS_SHARED=OFF \
+          -DSDLMIXER_TESTS=OFF \
+          -DSDLMIXER_EXAMPLES=OFF \
+          -DSDLMIXER_AIFF=OFF \
+          -DSDLMIXER_VOC=OFF \
+          -DSDLMIXER_FLAC=OFF \
+          -DSDLMIXER_GME=OFF \
+          -DSDLMIXER_MOD=OFF \
+          -DSDLMIXER_MIDI=OFF \
+          -DSDLMIXER_OPUS=OFF \
+          -DSDLMIXER_WAVPACK=OFF \
+          -DSDLMIXER_MP3_MPG123=OFF \
+          -DSDLMIXER_VORBIS_STB=OFF \
+          -DSDLMIXER_VORBIS_VORBISFILE=ON \
+          -DSDLMIXER_VORBIS_TREMOR=OFF
+        cmake --build build-sdl3-mixer -j$(nproc)
+        cmake --install build-sdl3-mixer
 
     - name: Build libopenmpt (static)
       if: steps.deps-cache.outputs.cache-hit != 'true'
@@ -237,18 +287,6 @@ jobs:
           STATIC_LIB=1 SHARED_LIB=0 \
           EXAMPLES=0 OPENMPT123=0 TEST=0 \
           PREFIX="$HOME/pvz-deps" install
-
-    - name: Build mpg123 (static)
-      if: steps.deps-cache.outputs.cache-hit != 'true'
-      run: |
-        wget -qO mpg123.tar.bz2 "https://downloads.sourceforge.net/project/mpg123/mpg123/${MPG123_VERSION}/mpg123-${MPG123_VERSION}.tar.bz2"
-        mkdir -p mpg123-src
-        tar xf mpg123.tar.bz2 -C mpg123-src --strip-components=1
-        cd mpg123-src
-        ./configure --prefix="$HOME/pvz-deps" --enable-static --disable-shared \
-          --disable-components --enable-libmpg123
-        make -j$(nproc)
-        make install
 
     - name: Build Codec Libraries (static)
       if: steps.deps-cache.outputs.cache-hit != 'true'
@@ -274,30 +312,13 @@ jobs:
         cmake --build build-jpeg -j$(nproc)
         cmake --install build-jpeg
 
-        wget -qO libogg.tar.gz "https://downloads.xiph.org/releases/ogg/libogg-${OGG_VERSION}.tar.gz"
-        mkdir -p libogg-src
-        tar xf libogg.tar.gz -C libogg-src --strip-components=1
-        cd libogg-src
-        ./configure --prefix="$HOME/pvz-deps" --enable-static --disable-shared
-        make -j$(nproc)
-        make install
-        cd ..
-
-        wget -qO libvorbis.tar.gz "https://downloads.xiph.org/releases/vorbis/libvorbis-${VORBIS_VERSION}.tar.gz"
-        mkdir -p libvorbis-src
-        tar xf libvorbis.tar.gz -C libvorbis-src --strip-components=1
-        cd libvorbis-src
-        PKG_CONFIG_PATH="$HOME/pvz-deps/lib/pkgconfig" \
-          ./configure --prefix="$HOME/pvz-deps" --enable-static --disable-shared
-        make -j$(nproc)
-        make install
-
+    # Skipped on failure, so partial deps never poison the cache.
     - name: Save Source-Built Deps Cache
       if: steps.deps-cache.outputs.cache-hit != 'true'
       uses: actions/cache/save@v6
       with:
         path: ~/pvz-deps
-        key: linux-static-deps-v3-${{ env.SDL2_TAG }}-${{ env.OPENMPT_TAG }}-${{ env.MPG123_VERSION }}-${{ env.LIBPNG_VERSION }}-${{ env.JPEG_TURBO_VERSION }}-${{ env.OGG_VERSION }}-${{ env.VORBIS_VERSION }}
+        key: linux-static-deps-lto-v7-${{ env.SDL3_TAG }}-${{ env.SDL3_MIXER_TAG }}-${{ env.OGG_TAG }}-${{ env.VORBIS_TAG }}-${{ env.OPENMPT_TAG }}-${{ env.LIBPNG_VERSION }}-${{ env.JPEG_TURBO_VERSION }}
 
     - name: Build PvZ-Advance
       run: |
@@ -339,12 +360,10 @@ jobs:
           mingw-w64-ucrt-x86_64-gcc
           mingw-w64-ucrt-x86_64-libjpeg-turbo
           mingw-w64-ucrt-x86_64-libopenmpt
-          mingw-w64-ucrt-x86_64-libogg
           mingw-w64-ucrt-x86_64-libpng
-          mingw-w64-ucrt-x86_64-libvorbis
-          mingw-w64-ucrt-x86_64-mpg123
           mingw-w64-ucrt-x86_64-ninja
-          mingw-w64-ucrt-x86_64-SDL2
+          mingw-w64-ucrt-x86_64-sdl3
+          mingw-w64-ucrt-x86_64-sdl3-mixer
 
     - name: Compile PvZ-Advance for Windows
       shell: msys2 {0}
@@ -352,7 +371,7 @@ jobs:
         mkdir build
         cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=Release -DCONSOLE=OFF -DBUILD_STATIC=ON -DCMAKE_COLOR_DIAGNOSTICS=ON
         cmake --build build
-
+        
         mkdir -p dist
         cp build/pvz-advance.exe dist/
         strip dist/pvz-advance.exe
@@ -675,13 +694,11 @@ jobs:
         brew install cmake \
           dylibbundler \
           jpeg-turbo \
-          libogg \
           libopenmpt \
           libpng \
-          libvorbis \
-          mpg123 \
           ninja \
-          sdl2
+          sdl3 \
+          sdl3_mixer
 
     - name: Build PvZ-Advance
       run: |
@@ -697,8 +714,6 @@ jobs:
         echo "Bundling dependencies..."
         dylibbundler -of -b -x dist/pvz-advance -d dist/libs -p @executable_path/libs/
 
-        install -m 755 "$(brew --prefix sdl3)/lib/libSDL3.dylib" dist/libs/libSDL3.dylib
-
         codesign --force --deep -s - dist/pvz-advance
 
     - name: Upload Artifact
@@ -710,8 +725,6 @@ jobs:
   build-android:
     name: Build for Android (arm64-v8a)
     runs-on: ubuntu-latest
-    env:
-      ANDROID_API: "24"
     steps:
     - uses: actions/checkout@v6
       with:
@@ -728,19 +741,24 @@ jobs:
 
     - name: Set up Android SDK
       uses: android-actions/setup-android@v4
+      with:
+        packages: '' # the build needs no extra SDK packages
 
     - name: Install Android NDK
       run: |
+        # Use the latest NDK available on the runner
         if [ -n "$ANDROID_NDK_LATEST_HOME" ] && [ -d "$ANDROID_NDK_LATEST_HOME" ]; then
-          echo "ANDROID_NDK=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
-          echo "ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
-          echo "Using pre-installed NDK: $ANDROID_NDK_LATEST_HOME"
+          NDK_DIR="$ANDROID_NDK_LATEST_HOME"
+          echo "Using pre-installed NDK: $NDK_DIR"
         else
-          yes | sdkmanager --install "ndk;$(sdkmanager --list 2>/dev/null | grep -oP 'ndk;\K[\d.]+' | sort -V | tail -1)" || true
+          # Fallback: install via sdkmanager
+          yes | sdkmanager --install "ndk;$(sdkmanager --list 2>/dev/null | grep -oP 'ndk;\K[\d.]+' | sort -V | tail -1)"
           NDK_DIR=$(ls -d "$ANDROID_HOME"/ndk/*/ 2>/dev/null | sort -V | tail -1)
-          echo "ANDROID_NDK=${NDK_DIR%/}" >> "$GITHUB_ENV"
-          echo "ANDROID_NDK_HOME=${NDK_DIR%/}" >> "$GITHUB_ENV"
+          NDK_DIR="${NDK_DIR%/}"
         fi
+        echo "ANDROID_NDK=$NDK_DIR" >> "$GITHUB_ENV"
+        echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
+        echo "ANDROID_NDK_ROOT=$NDK_DIR" >> "$GITHUB_ENV"
 
     - name: Install CMake 4.x from Kitware apt (vcpkg requires it)
       run: |
@@ -759,86 +777,25 @@ jobs:
         sudo apt-get install -y cmake
         cmake --version
 
-    - name: Download SDL2 Source
-      run: |
-        SDL2_TAG=$(git ls-remote --tags https://github.com/libsdl-org/SDL.git 'refs/tags/release-2.*' \
-          | sed 's|.*refs/tags/release-||' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1 || true)
-        if [ -z "$SDL2_TAG" ]; then
-          SDL2_TAG="2.32.10"
-        fi
-        echo "Using SDL2 version: $SDL2_TAG"
-        wget -q "https://github.com/libsdl-org/SDL/releases/download/release-${SDL2_TAG}/SDL2-${SDL2_TAG}.tar.gz"
-        tar xf "SDL2-${SDL2_TAG}.tar.gz"
-        mv "SDL2-${SDL2_TAG}" sdl2-src
-
+    # Key tracks the NDK version (compiler + chainload toolchain are in vcpkg's ABI hash) but not the system CMake version: vcpkg builds ports with its own pinned CMake.
     - name: Get toolchain ID for cache key
       run: |
         NDK_VER=$(grep -oP 'Pkg\.Revision = \K[\d.]+' "$ANDROID_NDK/source.properties" || echo unknown)
-        echo "VCPKG_TC=ndk-$NDK_VER" >> "$GITHUB_ENV"
+        echo "VCPKG_TC=ndk-$NDK_VER-lto" >> "$GITHUB_ENV"
 
     - name: Restore vcpkg binary cache
       uses: actions/cache@v6
       with:
         path: vcpkg-cache
-        key: vcpkg-android-${{ env.VCPKG_TC }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json') }}
+        key: vcpkg-android-${{ env.VCPKG_TC }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'CMake/triplets/arm64-android.cmake') }}
         restore-keys: |
           vcpkg-android-${{ env.VCPKG_TC }}-
-          vcpkg-android-
 
     - name: Setup vcpkg
       uses: lukka/run-vcpkg@v11
       with:
         vcpkgJsonGlob: vcpkg.json
 
-    - name: Build SDL2 Shared Library
-      run: |
-        cmake -B build-sdl2 \
-          -DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK/build/cmake/android.toolchain.cmake \
-          -DANDROID_ABI=arm64-v8a \
-          -DANDROID_PLATFORM=android-$ANDROID_API \
-          -DSDL_SHARED=ON \
-          -DSDL_STATIC=OFF \
-          -DCMAKE_INSTALL_PREFIX=$GITHUB_WORKSPACE/sdl2-android \
-          -DCMAKE_BUILD_TYPE=Release \
-          sdl2-src
-        cmake --build build-sdl2 -j$(nproc)
-        cmake --install build-sdl2
-
-    - name: Build Native Library with CMake
-      run: |
-        ABI=arm64-v8a
-        BUILD_DIR=build-android-$ABI
-        SDL2_PREFIX=$GITHUB_WORKSPACE/sdl2-android
-
-        cmake -B $BUILD_DIR \
-          -DCMAKE_TOOLCHAIN_FILE=$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake \
-          -DVCPKG_TARGET_TRIPLET=arm64-android \
-          -DVCPKG_CMAKE_SYSTEM_VERSION=$ANDROID_API \
-          -DVCPKG_CHAINLOAD_TOOLCHAIN_FILE=$ANDROID_NDK/build/cmake/android.toolchain.cmake \
-          -DANDROID_ABI=$ABI \
-          -DANDROID_PLATFORM=android-$ANDROID_API \
-          -DSDL2_DIR=$SDL2_PREFIX/lib/cmake/SDL2 \
-          -DCMAKE_BUILD_TYPE=Release
-
-        cmake --build $BUILD_DIR -j$(nproc)
-
-        JNILIBS=android/app/src/main/jniLibs/$ABI
-        mkdir -p $JNILIBS
-        cp -L $BUILD_DIR/libmain.so $JNILIBS/
-        cp -L $SDL2_PREFIX/lib/libSDL2*.so $JNILIBS/
-
-        VCPKG_LIB=$BUILD_DIR/vcpkg_installed/arm64-android/lib
-        for so in "$VCPKG_LIB"/*.so; do
-          [ -f "$so" ] && cp -L "$so" $JNILIBS/
-        done
-
-        STRIP=$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip
-        for so in "$JNILIBS"/*.so; do
-          "$STRIP" --strip-unneeded "$so"
-        done
-
-        echo "Collected .so files:"
-        ls -lh $JNILIBS/
 
     - name: Decode release keystore
       env:
@@ -847,6 +804,7 @@ jobs:
         PVZA_KEY_ALIAS: ${{ secrets.PVZA_KEY_ALIAS }}
         PVZA_KEY_PASSWORD: ${{ secrets.PVZA_KEY_PASSWORD }}
       run: |
+        # Secrets are empty on fork PRs; the build then falls back to debug signing.
         if [ -n "$PVZA_KEYSTORE_BASE64" ] && [ -n "$PVZA_KEYSTORE_PASSWORD" ] && [ -n "$PVZA_KEY_ALIAS" ] && [ -n "$PVZA_KEY_PASSWORD" ]; then
           echo "$PVZA_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/pvza-release.keystore"
           echo "PVZA_KEYSTORE_FILE=$RUNNER_TEMP/pvza-release.keystore" >> "$GITHUB_ENV"
@@ -865,8 +823,10 @@ jobs:
       run: |
         cd android
         echo "sdk.dir=$ANDROID_HOME" > local.properties
+
         gradle wrapper
-        ./gradlew assembleRelease -PusePrebuiltLibs=true --no-daemon
+        ./gradlew assembleRelease --no-daemon \
+          -PcmakeArgs=-DCMAKE_C_FLAGS=-flto,-DCMAKE_CXX_FLAGS=-flto,-DCMAKE_SHARED_LINKER_FLAGS=-flto
 
     - name: Copy APK
       run: |
@@ -882,8 +842,6 @@ jobs:
   build-android-32:
     name: Build for Android (armeabi-v7a)
     runs-on: ubuntu-latest
-    env:
-      ANDROID_API: "24"
     steps:
     - uses: actions/checkout@v6
       with:
@@ -900,19 +858,24 @@ jobs:
 
     - name: Set up Android SDK
       uses: android-actions/setup-android@v4
+      with:
+        packages: '' # the build needs no extra SDK packages
 
     - name: Install Android NDK
       run: |
+        # Use the latest NDK available on the runner
         if [ -n "$ANDROID_NDK_LATEST_HOME" ] && [ -d "$ANDROID_NDK_LATEST_HOME" ]; then
-          echo "ANDROID_NDK=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
-          echo "ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
-          echo "Using pre-installed NDK: $ANDROID_NDK_LATEST_HOME"
+          NDK_DIR="$ANDROID_NDK_LATEST_HOME"
+          echo "Using pre-installed NDK: $NDK_DIR"
         else
-          yes | sdkmanager --install "ndk;$(sdkmanager --list 2>/dev/null | grep -oP 'ndk;\K[\d.]+' | sort -V | tail -1)" || true
+          # Fallback: install via sdkmanager
+          yes | sdkmanager --install "ndk;$(sdkmanager --list 2>/dev/null | grep -oP 'ndk;\K[\d.]+' | sort -V | tail -1)"
           NDK_DIR=$(ls -d "$ANDROID_HOME"/ndk/*/ 2>/dev/null | sort -V | tail -1)
-          echo "ANDROID_NDK=${NDK_DIR%/}" >> "$GITHUB_ENV"
-          echo "ANDROID_NDK_HOME=${NDK_DIR%/}" >> "$GITHUB_ENV"
+          NDK_DIR="${NDK_DIR%/}"
         fi
+        echo "ANDROID_NDK=$NDK_DIR" >> "$GITHUB_ENV"
+        echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
+        echo "ANDROID_NDK_ROOT=$NDK_DIR" >> "$GITHUB_ENV"
 
     - name: Install CMake 4.x from Kitware apt (vcpkg requires it)
       run: |
@@ -931,87 +894,25 @@ jobs:
         sudo apt-get install -y cmake
         cmake --version
 
-    - name: Download SDL2 Source
-      run: |
-        SDL2_TAG=$(git ls-remote --tags https://github.com/libsdl-org/SDL.git 'refs/tags/release-2.*' \
-          | sed 's|.*refs/tags/release-||' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1 || true)
-        if [ -z "$SDL2_TAG" ]; then
-          SDL2_TAG="2.32.10"
-        fi
-        echo "Using SDL2 version: $SDL2_TAG"
-        wget -q "https://github.com/libsdl-org/SDL/releases/download/release-${SDL2_TAG}/SDL2-${SDL2_TAG}.tar.gz"
-        tar xf "SDL2-${SDL2_TAG}.tar.gz"
-        mv "SDL2-${SDL2_TAG}" sdl2-src
-
+    # Key tracks the NDK version (compiler + chainload toolchain are in vcpkg's ABI hash) but not the system CMake version: vcpkg builds ports with its own pinned CMake.
     - name: Get toolchain ID for cache key
       run: |
         NDK_VER=$(grep -oP 'Pkg\.Revision = \K[\d.]+' "$ANDROID_NDK/source.properties" || echo unknown)
-        echo "VCPKG_TC=ndk-$NDK_VER" >> "$GITHUB_ENV"
+        echo "VCPKG_TC=ndk-$NDK_VER-lto" >> "$GITHUB_ENV"
 
     - name: Restore vcpkg binary cache
       uses: actions/cache@v6
       with:
         path: vcpkg-cache
-        key: vcpkg-android-armeabi-v7a-${{ env.VCPKG_TC }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json') }}
+        key: vcpkg-android-armeabi-v7a-${{ env.VCPKG_TC }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'CMake/triplets/arm-neon-android.cmake') }}
         restore-keys: |
           vcpkg-android-armeabi-v7a-${{ env.VCPKG_TC }}-
-          vcpkg-android-armeabi-v7a-
 
     - name: Setup vcpkg
       uses: lukka/run-vcpkg@v11
       with:
         vcpkgJsonGlob: vcpkg.json
 
-    - name: Build SDL2 Shared Library
-      run: |
-        cmake -B build-sdl2 \
-          -DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK/build/cmake/android.toolchain.cmake \
-          -DANDROID_ABI=armeabi-v7a \
-          -DANDROID_PLATFORM=android-$ANDROID_API \
-          -DSDL_SHARED=ON \
-          -DSDL_STATIC=OFF \
-          -DCMAKE_INSTALL_PREFIX=$GITHUB_WORKSPACE/sdl2-android \
-          -DCMAKE_BUILD_TYPE=Release \
-          sdl2-src
-        cmake --build build-sdl2 -j$(nproc)
-        cmake --install build-sdl2
-
-    - name: Build Native Library with CMake
-      run: |
-        ABI=armeabi-v7a
-        BUILD_DIR=build-android-$ABI
-        SDL2_PREFIX=$GITHUB_WORKSPACE/sdl2-android
-
-        cmake -B $BUILD_DIR \
-          -DCMAKE_TOOLCHAIN_FILE=$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake \
-          -DVCPKG_TARGET_TRIPLET=arm-neon-android \
-          -DVCPKG_CMAKE_SYSTEM_VERSION=$ANDROID_API \
-          -DVCPKG_CHAINLOAD_TOOLCHAIN_FILE=$ANDROID_NDK/build/cmake/android.toolchain.cmake \
-          -DANDROID_ABI=$ABI \
-          -DANDROID_PLATFORM=android-$ANDROID_API \
-          -DSDL2_DIR=$SDL2_PREFIX/lib/cmake/SDL2 \
-          -DLOW_MEMORY=ON \
-          -DCMAKE_BUILD_TYPE=Release
-
-        cmake --build $BUILD_DIR -j$(nproc)
-
-        JNILIBS=android/app/src/main/jniLibs/$ABI
-        mkdir -p $JNILIBS
-        cp -L $BUILD_DIR/libmain.so $JNILIBS/
-        cp -L $SDL2_PREFIX/lib/libSDL2*.so $JNILIBS/
-
-        VCPKG_LIB=$BUILD_DIR/vcpkg_installed/arm-neon-android/lib
-        for so in "$VCPKG_LIB"/*.so; do
-          [ -f "$so" ] && cp -L "$so" $JNILIBS/
-        done
-
-        STRIP=$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip
-        for so in "$JNILIBS"/*.so; do
-          "$STRIP" --strip-unneeded "$so"
-        done
-
-        echo "Collected .so files:"
-        ls -lh $JNILIBS/
 
     - name: Decode release keystore
       env:
@@ -1020,6 +921,7 @@ jobs:
         PVZA_KEY_ALIAS: ${{ secrets.PVZA_KEY_ALIAS }}
         PVZA_KEY_PASSWORD: ${{ secrets.PVZA_KEY_PASSWORD }}
       run: |
+        # Secrets are empty on fork PRs; the build then falls back to debug signing.
         if [ -n "$PVZA_KEYSTORE_BASE64" ] && [ -n "$PVZA_KEYSTORE_PASSWORD" ] && [ -n "$PVZA_KEY_ALIAS" ] && [ -n "$PVZA_KEY_PASSWORD" ]; then
           echo "$PVZA_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/pvza-release.keystore"
           echo "PVZA_KEYSTORE_FILE=$RUNNER_TEMP/pvza-release.keystore" >> "$GITHUB_ENV"
@@ -1038,8 +940,10 @@ jobs:
       run: |
         cd android
         echo "sdk.dir=$ANDROID_HOME" > local.properties
+
         gradle wrapper
-        ./gradlew assembleRelease -PusePrebuiltLibs=true -PabiFilter=armeabi-v7a --no-daemon
+        ./gradlew assembleRelease --no-daemon -PabiFilter=armeabi-v7a \
+          -PcmakeArgs=-DCMAKE_C_FLAGS=-flto,-DCMAKE_CXX_FLAGS=-flto,-DCMAKE_SHARED_LINKER_FLAGS=-flto,-DLOW_MEMORY=ON
 
     - name: Copy APK
       run: |
@@ -1330,35 +1234,8 @@ jobs:
         sudo apt-get update
         sudo apt-get install -y ninja-build
 
-    - name: Build libopenmpt for Emscripten
-      run: |
-        SYSROOT="$(em-config EMSCRIPTEN_ROOT)/cache/sysroot"
-        OPENMPT_TAG=$(git ls-remote --tags https://github.com/OpenMPT/openmpt.git 'refs/tags/libopenmpt-*' \
-          | sed 's|.*refs/tags/libopenmpt-||' \
-          | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1 || true)
-        if [ -z "$OPENMPT_TAG" ]; then
-          OPENMPT_TAG="0.8.4"
-        fi
-        echo "Using libopenmpt version: $OPENMPT_TAG"
-        git clone --depth=1 --branch "libopenmpt-${OPENMPT_TAG}" https://github.com/OpenMPT/openmpt.git /tmp/libopenmpt-src
-        cd /tmp/libopenmpt-src
-        emmake make CONFIG=emscripten \
-          STATIC_LIB=1 SHARED_LIB=0 \
-          EXAMPLES=0 OPENMPT123=0 TEST=0 \
-          NO_ZLIB=1 NO_MPG123=1 NO_OGG=1 NO_VORBIS=1 NO_VORBISFILE=1 \
-          NO_PORTAUDIO=1 NO_PORTAUDIOCPP=1 NO_PULSEAUDIO=1 \
-          NO_SDL2=1 NO_FLAC=1 NO_SNDFILE=1 \
-          -j$(nproc)
-        emmake make CONFIG=emscripten \
-          STATIC_LIB=1 SHARED_LIB=0 \
-          EXAMPLES=0 OPENMPT123=0 TEST=0 \
-          PREFIX="${SYSROOT}" install
-
     - name: Build PvZ-Advance for WebAssembly
-      run: |
-        mkdir build-wasm
-        emcmake cmake -G Ninja -B build-wasm -DCMAKE_BUILD_TYPE=Release
-        cmake --build build-wasm -j$(nproc)
+      run: ./wasm/build-wasm.sh --deps
 
     - name: Upload Artifact
       uses: actions/upload-artifact@v7
