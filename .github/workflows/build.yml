@@ -12,6 +12,7 @@
 #   5. Keep sync-upstream.yml in the source repo
 
 name: CI build
+run-name: CI build (${{ inputs.source-ref || github.ref_name }})
 
 on:
   workflow_dispatch:
