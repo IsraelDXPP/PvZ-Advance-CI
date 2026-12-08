@@ -10,6 +10,8 @@
 #   3. Update SOURCE_REPO env below to point to your private source repo
 #   4. Delete ci.yml and ci-uwp.yml from the source repo (builds now run here)
 #   5. Keep sync-upstream.yml in the source repo
+#   6. Add GAMEASSETS_DEPLOY_KEY (read-only deploy key of the private assets
+#      repo) so the builds ship the game assets
 
 name: CI build
 run-name: CI build (${{ inputs.source-ref || github.ref_name }})
@@ -41,12 +43,79 @@ concurrency:
 env:
   # CHANGE THIS to your private source repo (owner/repo format)
   SOURCE_REPO: IsraelDXPP/PvZ-Advance
+  # Assets del juego (privado): `wide/` para las ramas widescreen, `standard/`
+  # para main. Los baja el job game-assets y el resto los recibe como artefacto.
+  GAME_ASSETS_REPO: IsraelDXPP/PvZ-Advance-GameAssets
+  ASSET_VARIANT: ${{ contains(inputs['source-ref'] || github.ref_name, 'wide') && 'wide' || 'standard' }}
   # vcpkg binary cache; restored/saved per-OS via actions/cache below
   VCPKG_BINARY_SOURCES: clear;files,${{ github.workspace }}/vcpkg-cache,readwrite
 
 jobs:
+  # Los assets (copyright PopCap/EA) no viven en el repositorio fuente: se bajan
+  # una sola vez del repo privado, en el juego que corresponde a la version que
+  # se compila, y cada job los recibe con actions/download-artifact.
+  game-assets:
+    name: Game assets
+    runs-on: ubuntu-latest
+    steps:
+    - name: Download assets
+      env:
+        # Read-only deploy key of GAME_ASSETS_REPO (Settings > Deploy keys), so
+        # this public repository never stores an account token for the private
+        # one and the key cannot push.
+        ASSETS_KEY: ${{ secrets.GAMEASSETS_DEPLOY_KEY }}
+      run: |
+        set -euo pipefail
+        echo "Assets: $ASSET_VARIANT from $GAME_ASSETS_REPO"
+        if [ -z "$ASSETS_KEY" ]; then
+          echo "::error::Falta el secreto GAMEASSETS_DEPLOY_KEY (deploy key de solo lectura de $GAME_ASSETS_REPO)."
+          exit 1
+        fi
+        KEY="$RUNNER_TEMP/game-assets-key"
+        printf '%s\n' "$ASSETS_KEY" > "$KEY"
+        chmod 600 "$KEY"
+        export GIT_SSH_COMMAND="ssh -i \"$KEY\" -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=\"$RUNNER_TEMP/game-assets-known-hosts\""
+        if ! git clone --depth 1 --filter=blob:none --sparse \
+          "git@github.com:${GAME_ASSETS_REPO}.git" assets-repo; then
+          echo "::error::No se pudo clonar $GAME_ASSETS_REPO con la deploy key GAMEASSETS_DEPLOY_KEY."
+          exit 1
+        fi
+        cd assets-repo
+        git sparse-checkout set "$ASSET_VARIANT"
+        if [ ! -f "$ASSET_VARIANT/properties/resources.xml" ]; then
+          echo "::error::$ASSET_VARIANT/ no trae properties/resources.xml"
+          exit 1
+        fi
+        # El juego busca los assets en la raiz del paquete, asi que se copian
+        # sin la carpeta de la variante.
+        mkdir -p "$GITHUB_WORKSPACE/game-assets-root"
+        cp -R "$ASSET_VARIANT/." "$GITHUB_WORKSPACE/game-assets-root/"
+        cd "$GITHUB_WORKSPACE"
+        rm -rf assets-repo
+        COUNT=$(find game-assets-root -type f | wc -l)
+        if [ "$COUNT" -lt 2000 ]; then
+          echo "::error::Solo $COUNT archivos en los assets de $ASSET_VARIANT"
+          exit 1
+        fi
+        SIZE=$(du -sh game-assets-root | cut -f1)
+        echo "game-assets: $COUNT archivos, $SIZE"
+        {
+          echo "### Game assets: **$ASSET_VARIANT**"
+          echo ""
+          echo "$COUNT archivos, $SIZE"
+        } >> "$GITHUB_STEP_SUMMARY"
+
+    - name: Upload assets
+      uses: actions/upload-artifact@v7
+      with:
+        name: game-assets-${{ env.ASSET_VARIANT }}
+        path: game-assets-root/
+        compression-level: 0
+        retention-days: 1
+
   build-archlinux:
     name: Build for Arch Linux (x86_64)
+    needs: game-assets
     runs-on: ubuntu-latest
     container: archlinux:base-devel
     steps:
@@ -92,6 +161,12 @@ jobs:
           strip dist/pvz-advance
         '
 
+    - name: Game assets
+      uses: actions/download-artifact@v4
+      with:
+        name: game-assets-${{ env.ASSET_VARIANT }}
+        path: dist/
+
     - name: Upload Artifact
       uses: actions/upload-artifact@v7
       with:
@@ -100,6 +175,7 @@ jobs:
 
   build-linux-static:
     name: Build for Linux (x86_64, static)
+    needs: game-assets
     runs-on: ubuntu-latest
     container: quay.io/pypa/manylinux_2_34_x86_64 # Old glibc baseline with a recent toolchain
     steps:
@@ -334,6 +410,12 @@ jobs:
         cp build/pvz-advance dist/
         strip dist/pvz-advance
 
+    - name: Game assets
+      uses: actions/download-artifact@v4
+      with:
+        name: game-assets-${{ env.ASSET_VARIANT }}
+        path: dist/
+
     - name: Upload Artifact
       uses: actions/upload-artifact@v7
       with:
@@ -342,6 +424,7 @@ jobs:
 
   build-windows-msys2-ucrt64:
     name: Build for Windows (MSYS2 UCRT64)
+    needs: game-assets
     runs-on: windows-latest
     steps:
     - uses: actions/checkout@v6
@@ -377,6 +460,12 @@ jobs:
         cp build/pvz-advance.exe dist/
         strip dist/pvz-advance.exe
 
+    - name: Game assets
+      uses: actions/download-artifact@v4
+      with:
+        name: game-assets-${{ env.ASSET_VARIANT }}
+        path: dist/
+
     - name: Upload Artifact
       uses: actions/upload-artifact@v7
       with:
@@ -385,6 +474,7 @@ jobs:
 
   build-windows-msvc-x64:
     name: Build for Windows (MSVC x64)
+    needs: game-assets
     runs-on: windows-latest
     steps:
     - uses: actions/checkout@v6
@@ -433,6 +523,12 @@ jobs:
         # Stage PDB symbols when produced (RelWithDebInfo/Debug) for crash-dump analysis
         Copy-Item build/$bt/*.pdb dist/ -ErrorAction SilentlyContinue
 
+    - name: Game assets
+      uses: actions/download-artifact@v4
+      with:
+        name: game-assets-${{ env.ASSET_VARIANT }}
+        path: dist/
+
     - name: Upload Artifact
       uses: actions/upload-artifact@v7
       with:
@@ -441,6 +537,7 @@ jobs:
 
   build-windows-msvc-x86:
     name: Build for Windows (MSVC x86)
+    needs: game-assets
     runs-on: windows-latest
     steps:
     - uses: actions/checkout@v6
@@ -491,6 +588,12 @@ jobs:
         # Stage PDB symbols when produced (RelWithDebInfo/Debug) for crash-dump analysis
         Copy-Item build/$bt/*.pdb dist/ -ErrorAction SilentlyContinue
 
+    - name: Game assets
+      uses: actions/download-artifact@v4
+      with:
+        name: game-assets-${{ env.ASSET_VARIANT }}
+        path: dist/
+
     - name: Upload Artifact
       uses: actions/upload-artifact@v7
       with:
@@ -499,6 +602,7 @@ jobs:
 
   build-windows-uwp:
     name: Build for Windows (UWP x64)
+    needs: game-assets
     runs-on: windows-2022
     env:
       VCPKG_DEFAULT_TRIPLET: x64-uwp
@@ -666,6 +770,12 @@ jobs:
         Copy-Item uwp/certs/PvZAdvanceDev.cer $appxDir/
         Get-ChildItem $appxDir | Sort-Object Name | Select-Object Name, Length
 
+    - name: Game assets
+      uses: actions/download-artifact@v4
+      with:
+        name: game-assets-${{ env.ASSET_VARIANT }}
+        path: uwp-game-assets/LocalState
+
     - name: Upload UWP build artifacts
       uses: actions/upload-artifact@v7
       with:
@@ -677,11 +787,14 @@ jobs:
       uses: actions/upload-artifact@v7
       with:
         name: pvz-advance-uwp-appx
-        path: appx/
+        path: |
+          appx/
+          uwp-game-assets/
         if-no-files-found: error
 
   build-macos:
     name: Build for macOS (aarch64)
+    needs: game-assets
     runs-on: macos-latest
     steps:
     - uses: actions/checkout@v6
@@ -719,6 +832,12 @@ jobs:
 
         codesign --force --deep -s - dist/pvz-advance
 
+    - name: Game assets
+      uses: actions/download-artifact@v4
+      with:
+        name: game-assets-${{ env.ASSET_VARIANT }}
+        path: dist/
+
     - name: Upload Artifact
       uses: actions/upload-artifact@v7
       with:
@@ -727,6 +846,7 @@ jobs:
 
   build-android:
     name: Build for Android (arm64-v8a)
+    needs: game-assets
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v6
@@ -836,6 +956,12 @@ jobs:
         mkdir -p dist
         find android -name "*.apk" -path "*/release/*" -exec cp {} dist/pvz-advance-android-arm64-v8a.apk \;
 
+    - name: Game assets
+      uses: actions/download-artifact@v4
+      with:
+        name: game-assets-${{ env.ASSET_VARIANT }}
+        path: dist/PvZAdvance
+
     - name: Upload Artifact
       uses: actions/upload-artifact@v7
       with:
@@ -844,6 +970,7 @@ jobs:
 
   build-android-32:
     name: Build for Android (armeabi-v7a)
+    needs: game-assets
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v6
@@ -953,6 +1080,12 @@ jobs:
         mkdir -p dist
         find android -name "*.apk" -path "*/release/*" -exec cp {} dist/pvz-advance-android-armeabi-v7a.apk \;
 
+    - name: Game assets
+      uses: actions/download-artifact@v4
+      with:
+        name: game-assets-${{ env.ASSET_VARIANT }}
+        path: dist/PvZAdvance
+
     - name: Upload Artifact
       uses: actions/upload-artifact@v7
       with:
@@ -961,6 +1094,7 @@ jobs:
 
   build-ios:
     name: Build for iOS (arm64)
+    needs: game-assets
     runs-on: macos-latest
     env:
       IOS_DEPLOY_TARGET: "16.4"
@@ -1047,6 +1181,12 @@ jobs:
         zip -r -y pvz-advance-ios-arm64.ipa Payload/
         rm -rf Payload
 
+    - name: Game assets
+      uses: actions/download-artifact@v4
+      with:
+        name: game-assets-${{ env.ASSET_VARIANT }}
+        path: dist/Documentos
+
     - name: Upload Artifact
       uses: actions/upload-artifact@v7
       with:
@@ -1055,6 +1195,7 @@ jobs:
 
   build-ios-ipad-mini-1:
     name: Build for iOS armv7 (iPad mini 1 / A5 chip)
+    needs: game-assets
     runs-on: macos-15
     env:
       IOS10_SDK_TAG: iPhoneOS10.3.sdk
@@ -1212,6 +1353,12 @@ jobs:
         zip -r -y pvz-advance-ios-armv7-ipadmini1.ipa Payload/
         rm -rf Payload
 
+    - name: Game assets
+      uses: actions/download-artifact@v4
+      with:
+        name: game-assets-${{ env.ASSET_VARIANT }}
+        path: dist/Documentos
+
     - name: Upload Artifact
       uses: actions/upload-artifact@v7
       with:
@@ -1220,6 +1367,7 @@ jobs:
 
   build-wasm:
     name: Build for WebAssembly (Emscripten)
+    needs: game-assets
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v6
@@ -1240,17 +1388,24 @@ jobs:
     - name: Build PvZ-Advance for WebAssembly
       run: ./wasm/build-wasm.sh --deps
 
+    - name: Game assets
+      uses: actions/download-artifact@v4
+      with:
+        name: game-assets-${{ env.ASSET_VARIANT }}
+        path: dist/
+
+    - name: Stage web files
+      run: cp build-wasm/pvz-advance.html build-wasm/pvz-advance.js build-wasm/pvz-advance.wasm dist/
+
     - name: Upload Artifact
       uses: actions/upload-artifact@v7
       with:
         name: pvz-advance-wasm
-        path: |
-          build-wasm/pvz-advance.html
-          build-wasm/pvz-advance.js
-          build-wasm/pvz-advance.wasm
+        path: dist/
 
   build-nintendo-switch:
     name: Build for Nintendo Switch
+    needs: game-assets
     runs-on: ubuntu-latest
     container: devkitpro/devkita64:latest
     steps:
@@ -1308,6 +1463,12 @@ jobs:
           -DCMAKE_BUILD_TYPE=Release
         cmake --build build-switch
 
+    - name: Game assets
+      uses: actions/download-artifact@v4
+      with:
+        name: game-assets-${{ env.ASSET_VARIANT }}
+        path: dist/PvZAdvance
+
     - name: Upload Artifact
       uses: actions/upload-artifact@v7
       with:
@@ -1315,9 +1476,11 @@ jobs:
         path: |
           build-switch/pvz-advance.nro
           build-switch/pvz-advance.elf
+          dist/
 
   build-ps4:
     name: Build for PS4 (homebrew, OpenOrbis)
+    needs: game-assets
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v6
@@ -1369,6 +1532,12 @@ jobs:
           -DCMAKE_BUILD_TYPE=$BT
         cmake --build build-ps4 --target ps4-pkg
 
+    - name: Game assets
+      uses: actions/download-artifact@v4
+      with:
+        name: game-assets-${{ env.ASSET_VARIANT }}
+        path: dist/PvZAdvance
+
     - name: Upload Artifact
       uses: actions/upload-artifact@v7
       with:
@@ -1378,6 +1547,7 @@ jobs:
           build-ps4/pkg/eboot.bin
           build-ps4/pkg/*.pkg
           build-ps4/pkg/shaders/*.sb
+          dist/
 
   release:
     name: Release
@@ -1394,63 +1564,143 @@ jobs:
 
     - name: Prepare Release Files
       run: |
-        mkdir release_files
+        set -euo pipefail
+        OUT="$PWD/release_files"
+        VARIANT="${{ env.ASSET_VARIANT }}"
+        mkdir -p "$OUT"
 
-        echo "Preparing Arch Linux file..."
-        chmod +x artifacts/pvz-advance-archlinux/pvz-advance
-        mv artifacts/pvz-advance-archlinux/pvz-advance release_files/pvz-advance-archlinux-x86_64
+        # Escritorio: los assets van al lado del ejecutable (SDL_GetBasePath),
+        # asi que el zip se puede jugar tal cual se descomprime.
+        echo "Preparing Arch Linux (binary + assets)..."
+        (
+          cd artifacts/pvz-advance-archlinux
+          chmod +x pvz-advance
+          zip -qry "$OUT/pvz-advance-archlinux-x86_64.zip" .
+        )
 
-        echo "Preparing Linux static file..."
-        chmod +x artifacts/pvz-advance-linux-static/pvz-advance
-        mv artifacts/pvz-advance-linux-static/pvz-advance release_files/pvz-advance-linux-static-x86_64
+        echo "Preparing Linux static (binary + assets)..."
+        (
+          cd artifacts/pvz-advance-linux-static
+          chmod +x pvz-advance
+          zip -qry "$OUT/pvz-advance-linux-static-x86_64.zip" .
+        )
 
-        echo "Preparing Windows MSVC x64 file..."
-        mv artifacts/pvz-advance-windows-msvc-x64/pvz-advance.exe release_files/pvz-advance-windows-msvc-x64-static.exe
+        echo "Preparing Windows MSVC x64 (binary + assets)..."
+        (
+          cd artifacts/pvz-advance-windows-msvc-x64
+          rm -f ./*.pdb
+          zip -qry "$OUT/pvz-advance-windows-msvc-x64.zip" .
+        )
 
-        echo "Preparing Windows MSVC x86 file..."
-        mv artifacts/pvz-advance-windows-msvc-x86/pvz-advance.exe release_files/pvz-advance-windows-msvc-x86-static.exe
+        echo "Preparing Windows MSVC x86 (binary + assets)..."
+        (
+          cd artifacts/pvz-advance-windows-msvc-x86
+          rm -f ./*.pdb
+          zip -qry "$OUT/pvz-advance-windows-msvc-x86.zip" .
+        )
 
-        echo "Preparing Windows MSYS2 file..."
-        mv artifacts/pvz-advance-windows-msys2-ucrt64/pvz-advance.exe release_files/pvz-advance-windows-ucrt64-static.exe
+        echo "Preparing Windows MSYS2 UCRT64 (binary + assets)..."
+        (
+          cd artifacts/pvz-advance-windows-msys2-ucrt64
+          zip -qry "$OUT/pvz-advance-windows-ucrt64.zip" .
+        )
 
-        echo "Preparing UWP file..."
-        mv artifacts/pvz-advance-uwp-appx/*.appx release_files/ 2>/dev/null || true
+        echo "Preparing macOS (binary + libs + assets)..."
+        (
+          cd artifacts/pvz-advance-macos
+          chmod +x pvz-advance
+          zip -qry "$OUT/pvz-advance-macos-aarch64.zip" .
+        )
 
-        echo "Preparing macOS file..."
-        cd artifacts/pvz-advance-macos
-        chmod +x pvz-advance
-        zip -r -y ../../release_files/pvz-advance-macos-aarch64.zip .
-        cd ../..
+        # Android, iOS, UWP, Switch y PS4 leen los assets de una carpeta propia
+        # del dispositivo: el zip lleva el paquete y la carpeta ya lista, con un
+        # LEEME.txt que dice donde copiarla. El APK y el IPA van tambien sueltos
+        # para instalarlos directamente.
+        echo "Preparing Android arm64-v8a (APK + assets)..."
+        mkdir -p android-arm64
+        cp artifacts/pvz-advance-android/pvz-advance-android-arm64-v8a.apk android-arm64/
+        cp -R artifacts/pvz-advance-android/PvZAdvance android-arm64/PvZAdvance
+        printf '%s\n' \
+          "Copia la carpeta PvZAdvance a la raiz del almacenamiento interno:" \
+          "/storage/emulated/0/PvZAdvance" \
+          "Despues instala el APK. Assets: $VARIANT." > android-arm64/LEEME.txt
+        ( cd android-arm64 && zip -qry "$OUT/pvz-advance-android-arm64-v8a.zip" . )
+        cp artifacts/pvz-advance-android/pvz-advance-android-arm64-v8a.apk "$OUT/"
 
-        echo "Preparing Android file..."
-        mv artifacts/pvz-advance-android/pvz-advance-android-arm64-v8a.apk release_files/pvz-advance-android-arm64-v8a.apk
+        echo "Preparing Android armeabi-v7a (APK + assets)..."
+        mkdir -p android-armv7
+        cp artifacts/pvz-advance-android-32/pvz-advance-android-armeabi-v7a.apk android-armv7/
+        cp -R artifacts/pvz-advance-android-32/PvZAdvance android-armv7/PvZAdvance
+        printf '%s\n' \
+          "Copia la carpeta PvZAdvance a la raiz del almacenamiento interno:" \
+          "/storage/emulated/0/PvZAdvance" \
+          "Despues instala el APK. Assets: $VARIANT." > android-armv7/LEEME.txt
+        ( cd android-armv7 && zip -qry "$OUT/pvz-advance-android-armeabi-v7a.zip" . )
+        cp artifacts/pvz-advance-android-32/pvz-advance-android-armeabi-v7a.apk "$OUT/"
 
-        echo "Preparing Android 32-bit file..."
-        mv artifacts/pvz-advance-android-32/pvz-advance-android-armeabi-v7a.apk release_files/pvz-advance-android-armeabi-v7a.apk
+        echo "Preparing iOS arm64 (IPA + assets)..."
+        mkdir -p ios-arm64
+        cp artifacts/pvz-advance-ios/pvz-advance-ios-arm64.ipa ios-arm64/
+        cp -R artifacts/pvz-advance-ios/Documentos ios-arm64/Documentos
+        printf '%s\n' \
+          'Copia la carpeta Documentos a la carpeta "PvZ Advance" de la app Archivos' \
+          "(la app la muestra como Documentos). Assets: $VARIANT." > ios-arm64/LEEME.txt
+        ( cd ios-arm64 && zip -qry "$OUT/pvz-advance-ios-arm64.zip" . )
+        cp artifacts/pvz-advance-ios/pvz-advance-ios-arm64.ipa "$OUT/"
 
-        echo "Preparing iOS 15 file..."
-        mv artifacts/pvz-advance-ios/pvz-advance-ios-arm64.ipa release_files/pvz-advance-ios-arm64.ipa
-
-        echo "Preparing iOS 9 (iPad Mini 1 32-bit) file..."
+        echo "Preparing iOS armv7 (iPad mini 1, IPA + assets)..."
         if [ -f artifacts/pvz-advance-ios-ipad-mini-1/pvz-advance-ios-armv7-ipadmini1.ipa ]; then
-          mv artifacts/pvz-advance-ios-ipad-mini-1/pvz-advance-ios-armv7-ipadmini1.ipa release_files/pvz-advance-ios-armv7-ipadmini1.ipa
+          mkdir -p ios-armv7
+          cp artifacts/pvz-advance-ios-ipad-mini-1/pvz-advance-ios-armv7-ipadmini1.ipa ios-armv7/
+          cp -R artifacts/pvz-advance-ios-ipad-mini-1/Documentos ios-armv7/Documentos
+          printf '%s\n' \
+            'Copia la carpeta Documentos a la carpeta "PvZ Advance" de la app Archivos' \
+            "(la app la muestra como Documentos). Assets: $VARIANT." > ios-armv7/LEEME.txt
+          ( cd ios-armv7 && zip -qry "$OUT/pvz-advance-ios-armv7-ipadmini1.zip" . )
+          cp artifacts/pvz-advance-ios-ipad-mini-1/pvz-advance-ios-armv7-ipadmini1.ipa "$OUT/"
         fi
 
-        echo "Preparing WebAssembly file..."
-        cd artifacts/pvz-advance-wasm
-        zip -r ../../release_files/pvz-advance-wasm.zip .
-        cd ../..
+        echo "Preparing UWP (AppX + assets)..."
+        if ls artifacts/pvz-advance-uwp-appx/appx/*.appx > /dev/null 2>&1; then
+          mkdir -p uwp-x64
+          cp artifacts/pvz-advance-uwp-appx/appx/*.appx uwp-x64/
+          cp -R artifacts/pvz-advance-uwp-appx/uwp-game-assets/LocalState uwp-x64/LocalState
+          printf '%s\n' \
+            'Copia la carpeta LocalState a:' \
+            'LocalAppData\<PackageFamilyName>\LocalState' \
+            "(portal de dispositivo del equipo). Assets: $VARIANT." > uwp-x64/LEEME.txt
+          ( cd uwp-x64 && zip -qry "$OUT/pvz-advance-uwp-x64.zip" . )
+          cp artifacts/pvz-advance-uwp-appx/appx/*.appx "$OUT/"
+        fi
 
-        echo "Preparing Nintendo Switch files..."
+        echo "Preparing WebAssembly (web files + assets)..."
+        ( cd artifacts/pvz-advance-wasm && zip -qry "$OUT/pvz-advance-wasm.zip" . )
+
+        echo "Preparing Nintendo Switch (NRO + assets)..."
         if [ -f artifacts/pvz-advance-nintendo-switch/pvz-advance.nro ]; then
-          mv artifacts/pvz-advance-nintendo-switch/pvz-advance.nro release_files/pvz-advance-nintendo-switch.nro
+          mkdir -p switch
+          cp artifacts/pvz-advance-nintendo-switch/pvz-advance.nro switch/
+          cp -R artifacts/pvz-advance-nintendo-switch/dist/PvZAdvance switch/PvZAdvance
+          printf '%s\n' \
+            'Copia la carpeta PvZAdvance a la SD, en sdmc:/switch/ (queda sdmc:/switch/PvZAdvance/),' \
+            "y el .nro en sdmc:/switch/. Assets: $VARIANT." > switch/LEEME.txt
+          ( cd switch && zip -qry "$OUT/pvz-advance-nintendo-switch.zip" . )
+          cp artifacts/pvz-advance-nintendo-switch/pvz-advance.nro "$OUT/"
         fi
-        if [ -f artifacts/pvz-advance-nintendo-switch/pvz-advance.elf ]; then
-          mv artifacts/pvz-advance-nintendo-switch/pvz-advance.elf release_files/pvz-advance-nintendo-switch.elf
+
+        echo "Preparing PS4 (pkg + assets)..."
+        if [ -f artifacts/pvz-advance-ps4/pkg/eboot.bin ]; then
+          mkdir -p ps4
+          cp -R artifacts/pvz-advance-ps4/pkg/. ps4/
+          cp -R artifacts/pvz-advance-ps4/dist/PvZAdvance ps4/PvZAdvance
+          printf '%s\n' \
+            'Copia la carpeta PvZAdvance a /data/PvZAdvance en la consola.' \
+            "Instala el .pkg con GoldHEN. Assets: $VARIANT." > ps4/LEEME.txt
+          ( cd ps4 && zip -qry "$OUT/pvz-advance-ps4.zip" . )
         fi
 
         echo "Final files:"
-        ls -lh release_files/
+        ls -lh "$OUT"
 
     - name: Create Release
       uses: softprops/action-gh-release@v2
