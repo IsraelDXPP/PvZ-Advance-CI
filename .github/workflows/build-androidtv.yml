@@ -339,7 +339,8 @@ jobs:
               echo "ccache install attempt $i failed"; sleep 15
             done
           fi
-          if [ "$RUNNER_OS" = "macOS" ]; then brew install ccache || true; fi
+          # Not on Intel: Homebrew builds ccache and its dependencies from source there and runs into the job limit.
+          if [ "$RUNNER_OS" = "macOS" ] && [ "$(uname -m)" = "arm64" ]; then brew install ccache || true; fi
           if [ "$RUNNER_OS" = "Linux" ]; then sudo apt-get install -y ccache; fi
       - name: Cache de ccache
         uses: actions/cache@v4
