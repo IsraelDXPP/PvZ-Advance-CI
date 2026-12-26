@@ -32,8 +32,22 @@ jobs:
           grep -q '^\[libogc2-devkitpro\]' "$conf"
           dkp-pacman-key --recv-keys C8A2759C315CFBC3429CC2E422B803BA8AA3D7CE --keyserver keyserver.ubuntu.com
           dkp-pacman-key --lsign-key C8A2759C315CFBC3429CC2E422B803BA8AA3D7CE
-          dkp-pacman -Sy --noconfirm --needed wii-dev libogc2 libogc2-cmake libogc2-sdl3 libogc2-opengx libogc2-libdvm \
+          dkp-pacman -Sy --noconfirm --needed wii-dev libogc2 libogc2-cmake libogc2-libfat libogc2-opengx libogc2-libdvm \
               ppc-zlib ppc-libpng ppc-libjpeg-turbo ppc-libogg ppc-libvorbis ppc-libvorbisidec ppc-libbz2 ppc-libopenmpt
+
+      # No package repository carries SDL3 for libogc2: built from the port's branch, at the commit this was tested with.
+      - name: SDL3 for libogc2
+        run: |
+          git init -q /tmp/SDL
+          git -C /tmp/SDL fetch -q --depth 1 https://github.com/dborth/SDL.git f5d22b98e5d29fc14069e308ad76606c3f8fe6c7
+          git -C /tmp/SDL checkout -q FETCH_HEAD
+          export DEVKITPRO=/opt/devkitpro
+          cmake -S /tmp/SDL -B /tmp/SDL/build -G Ninja -DCMAKE_TOOLCHAIN_FILE=/opt/devkitpro/cmake/Wii.cmake \
+              -DDKP_OGC_PLATFORM_LIBRARY=libogc2 -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_INSTALL_PREFIX=/opt/devkitpro/libogc2/wii -DSDL_LIBICONV=OFF -DSDL_SYSTEM_ICONV=OFF \
+              -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF
+          cmake --build /tmp/SDL/build
+          cmake --install /tmp/SDL/build
 
       - uses: actions/checkout@v6
         with:
