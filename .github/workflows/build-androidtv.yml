@@ -691,6 +691,503 @@ jobs:
           path: android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
 
+  # Consoles (docs/wii.md, docs/ps4.md, docs/xbox360.md, uwp/README.md): their own toolchains.
+  wii:
+    name: wii
+    runs-on: ubuntu-24.04
+    container: devkitpro/devkitppc:latest
+    steps:
+      - name: Tools and libogc2
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends cmake ninja-build git xz-utils ca-certificates pkg-config
+          # The repository and its key, as https://github.com/extremscorner/pacman-packages says; it goes first.
+          conf=/opt/devkitpro/pacman/etc/pacman.conf
+          sed -i 's|^\[dkp-libs\]|[libogc2-devkitpro]\nServer = https://packages.libogc2.org/devkitpro/linux/$arch\nServer = https://packages.extremscorner.org/devkitpro/linux/$arch\n\n&|' "$conf"
+          grep -q '^\[libogc2-devkitpro\]' "$conf"
+          dkp-pacman-key --recv-keys C8A2759C315CFBC3429CC2E422B803BA8AA3D7CE --keyserver keyserver.ubuntu.com
+          dkp-pacman-key --lsign-key C8A2759C315CFBC3429CC2E422B803BA8AA3D7CE
+          dkp-pacman -Sy --noconfirm --needed --ask=4 wii-dev libogc2 libogc2-cmake libogc2-libfat libogc2-opengx libogc2-libdvm \
+              ppc-zlib ppc-libpng ppc-libjpeg-turbo ppc-libogg ppc-libvorbis ppc-libvorbisidec ppc-libbz2 ppc-libopenmpt
+
+      # No package repository carries SDL3 for libogc2: built from the port's branch, at the commit this was tested with.
+      - name: SDL3 for libogc2
+        run: |
+          git init -q /tmp/SDL
+          git -C /tmp/SDL fetch -q --depth 1 https://github.com/dborth/SDL.git f5d22b98e5d29fc14069e308ad76606c3f8fe6c7
+          git -C /tmp/SDL checkout -q FETCH_HEAD
+          export DEVKITPRO=/opt/devkitpro
+          cmake -S /tmp/SDL -B /tmp/SDL/build -G Ninja -DCMAKE_TOOLCHAIN_FILE=/opt/devkitpro/cmake/Wii.cmake \
+              -DDKP_OGC_PLATFORM_LIBRARY=libogc2 -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_INSTALL_PREFIX=/opt/devkitpro/libogc2/wii -DSDL_LIBICONV=OFF -DSDL_SYSTEM_ICONV=OFF \
+              -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF
+          cmake --build /tmp/SDL/build
+          cmake --install /tmp/SDL/build
+
+      - uses: actions/checkout@v6
+        with:
+          repository: ${{ env.SOURCE_REPO }}
+          token: ${{ secrets.ANDROIDTV_SOURCE_TOKEN || secrets.PRIVATE_SOURCE_TOKEN || github.token }}
+          ref: ${{ inputs.source-ref || 'main' }}
+          persist-credentials: false
+
+      - name: Build
+        run: sh build-wii.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AdvanceTX-wii
+          path: build/wii-release/apps/
+          if-no-files-found: error
+
+  ps4:
+    name: ps4
+    runs-on: ubuntu-24.04
+    env:
+      OO_URL: https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/download/v0.5.4/toolchain-llvm-18.tar.gz
+      OO_SHA256: 3c7cd5bb593ca74fa1c13fd59f3938dc0fc07985167f7275063019e63abe4526
+    steps:
+      - name: LLVM and tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld llvm cmake ninja-build
+          # PkgTool.Core signs the package with OpenSSL 1.1, which Ubuntu no longer carries: focal's library.
+          curl -fsSL -o /tmp/libssl1.1.deb \
+              http://archive.ubuntu.com/ubuntu/pool/main/o/openssl/libssl1.1_1.1.1f-1ubuntu2_amd64.deb
+          sudo dpkg -i /tmp/libssl1.1.deb
+
+      - name: OpenOrbis toolchain
+        run: |
+          curl -fsSL "$OO_URL" -o "$RUNNER_TEMP/oo.tar.gz"
+          echo "$OO_SHA256  $RUNNER_TEMP/oo.tar.gz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/oo"
+          tar -xzf "$RUNNER_TEMP/oo.tar.gz" -C "$RUNNER_TEMP/oo"
+          echo "OO_PS4_TOOLCHAIN=$RUNNER_TEMP/oo/OpenOrbis/PS4Toolchain" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v6
+        with:
+          repository: ${{ env.SOURCE_REPO }}
+          token: ${{ secrets.ANDROIDTV_SOURCE_TOKEN || secrets.PRIVATE_SOURCE_TOKEN || github.token }}
+          ref: ${{ inputs.source-ref || 'main' }}
+          persist-credentials: false
+
+      - name: Build and package
+        run: |
+          sh build-ps4.sh
+          python3 Tools/ps4_pkg.py --elf build/ps4-release/game/bin/Release/AdvanceTX --out build/ps4-release/pkg
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AdvanceTX-ps4
+          path: build/ps4-release/pkg/*.pkg
+          if-no-files-found: error
+
+  xbox360:
+    name: xbox360
+    runs-on: ubuntu-24.04
+    env:
+      # Pinned: the tools the port was built and run with.
+      XSDK_COMMIT: a41a12abf808c9463dc3c0e4a8bed9bb264f4c73
+      SDL_XENON_COMMIT: adb87a744ae056f1849718770cf198fa6c4899f9
+      GLSLANG_COMMIT: d2f00185cf5feaa449f6e15c1894fb232b2b6bcd
+    steps:
+      - name: Packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential bison flex texinfo libgmp-dev libmpfr-dev libmpc-dev curl \
+              xz-utils patch python3 cmake ninja-build git
+
+      - name: xsdk and SDL-xenon
+        run: |
+          fetch() {
+              git init -q "$2"
+              git -C "$2" fetch -q --depth 1 "https://github.com/xenosworks/$1.git" "$3"
+              git -C "$2" checkout -q FETCH_HEAD
+          }
+          fetch xsdk "$HOME/xsdk" "$XSDK_COMMIT"
+          fetch SDL-xenon "$HOME/SDL-xenon" "$SDL_XENON_COMMIT"
+          fetch glslang-xenon "$HOME/glslang-xenon" "$GLSLANG_COMMIT"
+
+      - name: Cache of the cross toolchain
+        id: toolchain
+        uses: actions/cache@v4
+        with:
+          path: ~/xsdk-gcc
+          key: xsdk-gcc-a41a12a-d2f0018-ubuntu2404
+
+      - name: Cross toolchain and glslang
+        if: steps.toolchain.outputs.cache-hit != 'true'
+        run: |
+          cd "$HOME/xsdk"
+          PREFIX="$HOME/xsdk-gcc" WORK="$HOME/xsdk-gcc-work" bash tools/toolchain/build.sh
+          cd "$HOME/glslang-xenon"
+          python3 update_glslang_sources.py
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DENABLE_OPT=ON -DSPIRV_SKIP_EXECUTABLES=ON \
+              -DGLSLANG_TESTS=OFF
+          cmake --build build
+          cp build/StandAlone/glslang "$HOME/xsdk-gcc/bin/"
+
+      - uses: actions/checkout@v6
+        with:
+          repository: ${{ env.SOURCE_REPO }}
+          token: ${{ secrets.ANDROIDTV_SOURCE_TOKEN || secrets.PRIVATE_SOURCE_TOKEN || github.token }}
+          ref: ${{ inputs.source-ref || 'main' }}
+          persist-credentials: false
+
+      - name: libxsdk, through the port's assembler step
+        run: |
+          mkdir -p "$HOME/x360-as"
+          tr -d '\r' < Tools/xbox360/as-xenia > "$HOME/x360-as/as"
+          chmod +x "$HOME/x360-as/as"
+          prefix="$HOME/xsdk-gcc/bin/powerpc-xsdk-elf"
+          make -C "$HOME/xsdk" -j"$(nproc)" CC="$prefix-gcc -B$HOME/x360-as/" CXX="$prefix-g++ -B$HOME/x360-as/"
+
+      - name: Build
+        run: XSDK_ROOT="$HOME/xsdk" SDL_XENON="$HOME/SDL-xenon" sh build-xbox360.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AdvanceTX-xbox360
+          path: build/xbox360-release/game/bin/Release/AdvanceTX.xex
+          if-no-files-found: error
+
+  xbox-uwp-x64:
+    name: Xbox One / Series UWP x64
+    runs-on: windows-2022
+    env:
+      VCPKG_BINARY_SOURCES: 'clear;files,${{ github.workspace }}/vcpkg-cache,readwrite'
+    steps:
+      - name: Checkout PvZ-AdvanceTX
+        uses: actions/checkout@v6
+        with:
+          repository: ${{ env.SOURCE_REPO }}
+          token: ${{ secrets.ANDROIDTV_SOURCE_TOKEN || secrets.PRIVATE_SOURCE_TOKEN || github.token }}
+          ref: ${{ inputs.source-ref || 'main' }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up MSVC UWP environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+          uwp: true
+
+      - name: Ensure C++ UWP workload
+        shell: pwsh
+        run: |
+          $vs = 'C:\Program Files\Microsoft Visual Studio\2022\Enterprise'
+          $xamlTargets = Join-Path $vs 'MSBuild\Microsoft\WindowsXaml'
+          if (-not (Test-Path $xamlTargets)) {
+            $installer = 'C:\Program Files (x86)\Microsoft Visual Studio\Installer\vs_installer.exe'
+            if (-not (Test-Path $installer)) { throw 'Visual Studio installer not found' }
+            & $installer modify --installPath $vs `
+              --add Microsoft.VisualStudio.Workload.Universal `
+              --includeRecommended --quiet --norestart
+            if ($LASTEXITCODE -ne 0) { throw 'Installing the UWP workload failed' }
+          }
+
+      - name: Install Ninja
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ninja -ErrorAction SilentlyContinue)) {
+            choco install ninja -y --no-progress
+          }
+
+      - name: Restore vcpkg repository
+        id: vcpkg-repository
+        uses: actions/cache/restore@v5
+        with:
+          path: vcpkg
+          key: advancetx-uwp-vcpkg-repo-${{ hashFiles('uwp/vcpkg.json') }}
+
+      - name: Use the project vcpkg baseline
+        shell: bash
+        run: |
+          set -e
+          if [ ! -d vcpkg/.git ]; then
+            git clone https://github.com/microsoft/vcpkg vcpkg
+          fi
+          baseline=$(python3 -c "import json; print(json.load(open('uwp/vcpkg.json'))['builtin-baseline'])")
+          git -C vcpkg fetch origin "$baseline" --depth 1 || git -C vcpkg fetch origin
+          git -C vcpkg checkout "$baseline"
+          ./vcpkg/bootstrap-vcpkg.bat -disableMetrics
+          mkdir -p vcpkg-cache
+          echo "VCPKG_ROOT=$GITHUB_WORKSPACE/vcpkg" >> "$GITHUB_ENV"
+
+      - name: Save vcpkg repository
+        if: steps.vcpkg-repository.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: vcpkg
+          key: ${{ steps.vcpkg-repository.outputs.cache-primary-key }}
+
+      - name: Restore UWP dependency binaries
+        id: uwp-dependencies
+        uses: actions/cache/restore@v5
+        with:
+          path: |
+            vcpkg-cache
+            vcpkg_installed/xbox-uwp-x64-release
+          key: advancetx-uwp-x64-release-v3-${{ hashFiles('uwp/vcpkg.json', 'cmake/triplets/lawn-x64-uwp.cmake') }}
+          restore-keys: |
+            advancetx-uwp-x64-release-v3-
+            advancetx-uwp-x64-release-v2-
+
+      - name: Restore incremental UWP build
+        id: uwp-build
+        uses: actions/cache/restore@v5
+        with:
+          path: build/xbox-uwp-x64-release
+          key: advancetx-uwp-build-v2-${{ hashFiles('CMakeLists.txt', 'CMakePresets.json', 'cmake/**', 'Lawn/**', 'Sexy/**', 'TodLib/**', 'uwp/**', 'Shaders/**') }}-${{ github.run_id }}
+          restore-keys: |
+            advancetx-uwp-build-v2-${{ hashFiles('CMakeLists.txt', 'CMakePresets.json', 'cmake/**', 'Lawn/**', 'Sexy/**', 'TodLib/**', 'uwp/**', 'Shaders/**') }}-
+            advancetx-uwp-build-v2-
+
+      - name: Restore tracked source timestamps
+        shell: pwsh
+        env:
+          CURRENT_BUILD_PREFIX: advancetx-uwp-build-v2-${{ hashFiles('CMakeLists.txt', 'CMakePresets.json', 'cmake/**', 'Lawn/**', 'Sexy/**', 'TodLib/**', 'uwp/**', 'Shaders/**') }}-
+          RESTORED_BUILD_KEY: ${{ steps.uwp-build.outputs.cache-matched-key }}
+        run: |
+          @'
+          import os
+          import pathlib
+          import subprocess
+          import time
+
+          tracked = set(subprocess.check_output(
+              ["git", "ls-files"], text=True, encoding="utf-8").splitlines())
+          mtimes = {}
+          process = subprocess.Popen(
+              ["git", "-c", "core.quotepath=false", "log", "--format=@@%ct", "--name-only", "--no-renames"],
+              stdout=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
+          commit_time = None
+          for raw_line in process.stdout:
+              line = raw_line.rstrip("\r\n")
+              if line.startswith("@@"):
+                  commit_time = int(line[2:])
+              elif line and commit_time is not None and line in tracked and line not in mtimes:
+                  mtimes[line] = commit_time
+          process.wait()
+
+          head_time = int(subprocess.check_output(
+              ["git", "show", "-s", "--format=%ct", "HEAD"], text=True).strip())
+          for name in tracked:
+              path = pathlib.Path(name)
+              if path.is_file():
+                  stamp = mtimes.get(name, head_time)
+                  os.utime(path, (stamp, stamp))
+
+          marker = pathlib.Path("build/xbox-uwp-x64-release/.advancetx-source-commit")
+          restored_key = os.environ.get("RESTORED_BUILD_KEY", "")
+          exact_source = restored_key.startswith(os.environ["CURRENT_BUILD_PREFIX"])
+          changed = set()
+          if marker.is_file():
+              base = marker.read_text(encoding="ascii").strip()
+              exists = subprocess.run(
+                  ["git", "cat-file", "-e", base + "^{commit}"],
+                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+              if exists:
+                  changed.update(subprocess.check_output(
+                      ["git", "diff", "--name-only", base, "HEAD"],
+                      text=True, encoding="utf-8").splitlines())
+              elif not exact_source:
+                  changed.update(tracked)
+          elif not exact_source:
+              changed.update(tracked)
+
+          now = time.time()
+          touched = 0
+          for name in changed:
+              path = pathlib.Path(name)
+              if path.is_file():
+                  os.utime(path, (now, now))
+                  touched += 1
+          print(f"Restored timestamps for {len(mtimes)} tracked files; forced {touched} changed files newer")
+          '@ | python -
+
+      - name: Configure
+        shell: pwsh
+        run: cmake --preset xbox-uwp-x64-release -DLAWN_GENERATE_SYMBOL_MAP=OFF
+
+      - name: Save UWP dependency binaries
+        if: steps.uwp-dependencies.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: |
+            vcpkg-cache
+            vcpkg_installed/xbox-uwp-x64-release
+          key: ${{ steps.uwp-dependencies.outputs.cache-primary-key }}
+
+      - name: Build
+        id: build
+        shell: pwsh
+        run: cmake --build --preset xbox-uwp-x64-release --parallel
+
+      - name: Record incremental build source
+        if: always()
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path build/xbox-uwp-x64-release | Out-Null
+          git rev-parse HEAD | Set-Content -NoNewline -Encoding ascii build/xbox-uwp-x64-release/.advancetx-source-commit
+
+      - name: Save incremental UWP build
+        if: always()
+        uses: actions/cache/save@v5
+        with:
+          path: build/xbox-uwp-x64-release
+          key: ${{ steps.uwp-build.outputs.cache-primary-key }}
+
+      - name: Download and arrange game assets
+        shell: pwsh
+        env:
+          GAME_ASSETS_URL: ${{ vars.GAME_ASSETS_URL || 'https://github.com/IsraelDXPP/PvZ-Advance-Assets/archive/refs/heads/main.tar.gz' }}
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'advancetx-assets.tar.gz'
+          $expanded = Join-Path $env:RUNNER_TEMP 'advancetx-assets-expanded'
+          New-Item -ItemType Directory -Force -Path $expanded | Out-Null
+          curl.exe -L --fail --silent --show-error $env:GAME_ASSETS_URL -o $archive
+          # The archive of the assets branch has one top directory; strip it so the
+          # asset folders land directly in $expanded.
+          tar -xzf $archive -C $expanded --strip-components=1
+
+          $levels = Get-ChildItem $expanded -Recurse -File -Filter levels.xml |
+            Where-Object { $_.Directory.Name -eq 'properties' } |
+            Select-Object -First 1
+          if (-not $levels) { throw 'The asset archive has no properties/levels.xml' }
+          $filesSource = $levels.Directory.Parent.FullName
+          $assetRoot = 'uwp-game-assets/assets'
+          $filesTarget = Join-Path $assetRoot 'files'
+          New-Item -ItemType Directory -Force -Path $filesTarget | Out-Null
+          Copy-Item (Join-Path $filesSource '*') $filesTarget -Recurse -Force
+
+          $mainPak = Get-ChildItem $expanded -Recurse -File -Filter main.pak | Select-Object -First 1
+          if ($mainPak) {
+            Copy-Item $mainPak.FullName (Join-Path $assetRoot 'main.pak') -Force
+          } else {
+            New-Item -ItemType File -Force -Path (Join-Path $assetRoot 'main.pak') | Out-Null
+          }
+
+          $shaderTarget = Join-Path $filesTarget 'shaders'
+          New-Item -ItemType Directory -Force -Path $shaderTarget | Out-Null
+          # The source tree owns the renderer-compatible SCBP packages. The
+          # external asset archive may carry older copies for desktop builds.
+          Get-ChildItem Shaders -Filter *.scbp | ForEach-Object {
+            $target = Join-Path $shaderTarget $_.Name
+            Copy-Item $_.FullName $target -Force
+          }
+          $fileCount = (Get-ChildItem $filesTarget -Recurse -File).Count
+          if ($fileCount -lt 100) { throw "Asset staging produced only $fileCount files" }
+          if (-not (Get-ChildItem $shaderTarget -Filter *.scbp)) { throw 'No SCBP shaders were staged' }
+          Write-Host "Staged $fileCount game files"
+
+      - name: Stage AppX payload
+        shell: pwsh
+        run: |
+          $build = 'build/xbox-uwp-x64-release'
+          $payload = 'appx'
+          New-Item -ItemType Directory -Force -Path $payload | Out-Null
+          Copy-Item "$build/bin/Release/AdvanceTX.exe" $payload
+          Copy-Item "$build/uwp/Package.appxmanifest" "$payload/AppxManifest.xml"
+          Copy-Item -Recurse "$build/uwp/Assets" "$payload/Assets"
+          # AppX paths are case-insensitive. Package logos already occupy
+          # `Assets`, so merge the game asset root into that directory instead
+          # of creating the broken `Assets/assets/files` nesting.
+          Copy-Item 'uwp-game-assets/assets/*' "$payload/Assets" -Recurse -Force
+          if (-not (Test-Path "$payload/Assets/files/properties/levels.xml")) {
+            throw 'Packaged game assets are not at Assets/files'
+          }
+
+          $uwpBin = 'vcpkg_installed/xbox-uwp-x64-release/lawn-x64-uwp/bin'
+          Get-ChildItem $uwpBin -Filter *.dll -ErrorAction SilentlyContinue |
+            ForEach-Object { Copy-Item $_.FullName $payload }
+          if (-not (Test-Path "$payload/SDL2.dll")) { throw 'SDL2.dll was not staged' }
+
+          # AppContainer CRT DLLs come from the UWP VCLibs framework package.
+          $vclibsRoot = 'C:\Program Files (x86)\Microsoft SDKs\Windows Kits\10\ExtensionSDKs\Microsoft.VCLibs'
+          $vclibs = Get-ChildItem $vclibsRoot -Recurse -Filter 'Microsoft.VCLibs.*.appx' -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -match 'x64' -and $_.Name -notmatch 'Debug|UWPDesktop' } |
+            Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          if (-not $vclibs) {
+            $download = Join-Path $env:RUNNER_TEMP 'advancetx-vclibs-download'
+            winget download --id Microsoft.VCLibs.14 -e --architecture x64 `
+              --accept-source-agreements --download-directory $download | Out-Null
+            $archive = Get-ChildItem $download -Recurse -Filter *.zip -ErrorAction SilentlyContinue |
+              Select-Object -First 1
+            if ($archive) {
+              $expanded = Join-Path $env:RUNNER_TEMP 'advancetx-vclibs-expanded'
+              Expand-Archive -LiteralPath $archive.FullName -DestinationPath $expanded -Force
+              $vclibs = Get-ChildItem $expanded -Recurse -Filter 'Microsoft.VCLibs.140.00_*.appx' |
+                Where-Object { $_.Name -match 'x64' -and $_.Name -notmatch 'Debug|UWPDesktop' } |
+                Select-Object -First 1
+            }
+          }
+          if (-not $vclibs) { throw 'Microsoft.VCLibs x64 UWP framework package not found' }
+          $crt = Join-Path $env:RUNNER_TEMP 'advancetx-vclibs'
+          Expand-Archive -LiteralPath $vclibs.FullName -DestinationPath $crt -Force
+          @('vcruntime140_app.dll', 'vcruntime140_1_app.dll', 'msvcp140_app.dll',
+            'msvcp140_1_app.dll', 'msvcp140_2_app.dll', 'concrt140_app.dll',
+            'vccorlib140_app.dll') | ForEach-Object {
+              $file = Get-ChildItem $crt -Recurse -Filter $_ -ErrorAction SilentlyContinue | Select-Object -First 1
+              if ($file) { Copy-Item $file.FullName $payload }
+            }
+          Get-ChildItem $payload -Recurse | Select-Object FullName, Length
+
+      - name: Pack and sign AppX
+        shell: pwsh
+        env:
+          ADVANCETX_UWP_SIGN_PFX: ${{ secrets.ADVANCETX_UWP_SIGN_PFX }}
+          ADVANCETX_UWP_SIGN_PASS: ${{ secrets.ADVANCETX_UWP_SIGN_PASS }}
+        run: |
+          $sdk = 'C:\Program Files (x86)\Windows Kits\10\bin'
+          $makeappx = Get-ChildItem $sdk -Recurse -Filter makeappx.exe |
+            Where-Object FullName -Match '\\x64\\' | Sort-Object FullName -Descending | Select-Object -First 1
+          $signtool = Get-ChildItem $sdk -Recurse -Filter signtool.exe |
+            Where-Object FullName -Match '\\x64\\' | Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $makeappx -or -not $signtool) { throw 'Windows SDK AppX tools not found' }
+
+          [xml]$manifest = Get-Content appx/AppxManifest.xml
+          $name = $manifest.Package.Identity.Name
+          $publisher = $manifest.Package.Identity.Publisher
+          $version = $manifest.Package.Identity.Version
+          $appx = "AdvanceTX-UWP_${version}_x64.appx"
+          & $makeappx.FullName pack /d appx /p $appx /o
+          if ($LASTEXITCODE -ne 0) { throw 'makeappx failed' }
+
+          $password = $env:ADVANCETX_UWP_SIGN_PASS
+          if ($env:ADVANCETX_UWP_SIGN_PFX) {
+            [IO.File]::WriteAllBytes('advancetx-sign.pfx', [Convert]::FromBase64String($env:ADVANCETX_UWP_SIGN_PFX))
+          } else {
+            $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject $publisher -CertStoreLocation Cert:\CurrentUser\My
+            $password = [Guid]::NewGuid().ToString('N')
+            $secure = ConvertTo-SecureString $password -AsPlainText -Force
+            Export-PfxCertificate -Cert $cert -FilePath advancetx-sign.pfx -Password $secure -Force | Out-Null
+            Export-Certificate -Cert $cert -FilePath AdvanceTX-UWP-Dev.cer -Type CERT | Out-Null
+          }
+          & $signtool.FullName sign /f advancetx-sign.pfx /p $password /fd SHA256 /a $appx
+          if ($LASTEXITCODE -ne 0) { throw 'signtool failed' }
+          New-Item -ItemType Directory -Force artifacts | Out-Null
+          Copy-Item $appx artifacts/
+          Copy-Item AdvanceTX-UWP-Dev.cer artifacts/ -ErrorAction SilentlyContinue
+          Copy-Item uwp/README.md artifacts/
+
+      - name: Reject debug symbols
+        shell: pwsh
+        run: |
+          $symbols = Get-ChildItem artifacts -Recurse -File |
+            Where-Object { $_.Extension -in '.pdb', '.map', '.ilk', '.lib', '.exp' }
+          if ($symbols) {
+            $symbols | ForEach-Object { Write-Host $_.FullName }
+            throw 'the UWP artifact carries debug symbols'
+          }
+
+      - name: Upload signed complete-game package
+        uses: actions/upload-artifact@v4
+        with:
+          name: AdvanceTX-xbox-uwp-complete-x64
+          path: artifacts/
+          if-no-files-found: error
+
   # Discord: an embed with the changes and an @everyone ping, sent as soon as the run starts (the owner wants the
   # notice out without waiting for the builds), by the discord-notice workflow, which can also be run on its own to
   # send a notice again. Same condition as the release job.
@@ -705,7 +1202,7 @@ jobs:
 
   release:
     name: Release (PvZ AndroidTV Decomp)
-    needs: ['desktop', 'android', 'ios']
+    needs: ['desktop', 'android', 'ios', 'wii', 'ps4', 'xbox360', 'xbox-uwp-x64']
     # Una corrida manual con el juego 2pak no publica la release "latest": esa
     # release es la compilacion con los assets normales.
     # Only a build of the source's main is published: main-changes is where work waits until it is ready.
@@ -747,6 +1244,12 @@ jobs:
             cp "$apk" "release_files/${abi}.apk"
           done
           cp artifacts/AdvanceTX-unsigned-ipa/*.ipa release_files/AdvanceTX-ios-arm64-unsigned.ipa
+          # Consoles: Wii as the SD card's apps folder, PS4 package, Xbox 360 executable, Xbox One/Series package.
+          mkdir -p wii-zip/apps && cp -r artifacts/AdvanceTX-wii/. wii-zip/apps/
+          (cd wii-zip && zip -qr "$GITHUB_WORKSPACE/release_files/AdvanceTX-wii.zip" .)
+          cp artifacts/AdvanceTX-ps4/*.pkg release_files/AdvanceTX-ps4.pkg
+          cp artifacts/AdvanceTX-xbox360/AdvanceTX.xex release_files/AdvanceTX-xbox360.xex
+          (cd artifacts/AdvanceTX-xbox-uwp-complete-x64 && zip -qr "$GITHUB_WORKSPACE/release_files/AdvanceTX-xbox-uwp-x64.zip" .)
           # Read by the game's update notice: "<commit time> <short hash>" of the source that was built.
           cp artifacts/AdvanceTX-version/version.txt release_files/version.txt
           ls -lh release_files/
