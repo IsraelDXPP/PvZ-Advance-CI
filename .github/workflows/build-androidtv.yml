@@ -700,7 +700,7 @@ jobs:
       - name: Tools and libogc2
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends cmake ninja-build git xz-utils ca-certificates pkg-config
+          apt-get install -y --no-install-recommends cmake ninja-build git xz-utils ca-certificates pkg-config curl
           # The repository and its key, as https://github.com/extremscorner/pacman-packages says; it goes first.
           conf=/opt/devkitpro/pacman/etc/pacman.conf
           sed -i 's|^\[dkp-libs\]|[libogc2-devkitpro]\nServer = https://packages.libogc2.org/devkitpro/linux/$arch\nServer = https://packages.extremscorner.org/devkitpro/linux/$arch\n\n&|' "$conf"
@@ -733,6 +733,12 @@ jobs:
 
       - name: Build
         run: sh build-wii.sh
+
+      # The package carries the game files, like the desktop and mobile ones.
+      - name: Game assets
+        env:
+          GAME_ASSETS_URL: ${{ inputs.assets == '2pak' && (vars.GAME_ASSETS_2PAK_URL || 'https://github.com/IsraelDXPP/PvZ-Advance-Assets-2Pak/archive/refs/heads/main.tar.gz') || vars.GAME_ASSETS_URL }}
+        run: sh Tools/stage_assets.sh build/wii-release/apps/AdvanceTX/assets
 
       - uses: actions/upload-artifact@v4
         with:
@@ -771,10 +777,16 @@ jobs:
           ref: ${{ inputs.source-ref || 'main' }}
           persist-credentials: false
 
+      # The package carries the game files, like the desktop and mobile ones.
+      - name: Game assets
+        env:
+          GAME_ASSETS_URL: ${{ inputs.assets == '2pak' && (vars.GAME_ASSETS_2PAK_URL || 'https://github.com/IsraelDXPP/PvZ-Advance-Assets-2Pak/archive/refs/heads/main.tar.gz') || vars.GAME_ASSETS_URL }}
+        run: sh Tools/stage_assets.sh build/ps4-release/assets
+
       - name: Build and package
         run: |
           sh build-ps4.sh
-          python3 Tools/ps4_pkg.py --elf build/ps4-release/game/bin/Release/AdvanceTX --out build/ps4-release/pkg
+          python3 Tools/ps4_pkg.py --elf build/ps4-release/game/bin/Release/AdvanceTX --out build/ps4-release/pkg --assets build/ps4-release/assets
 
       - uses: actions/upload-artifact@v4
         with:
@@ -845,10 +857,19 @@ jobs:
       - name: Build
         run: XSDK_ROOT="$HOME/xsdk" SDL_XENON="$HOME/SDL-xenon" sh build-xbox360.sh
 
+      # The package carries the game files, like the desktop and mobile ones.
+      - name: Game assets
+        env:
+          GAME_ASSETS_URL: ${{ inputs.assets == '2pak' && (vars.GAME_ASSETS_2PAK_URL || 'https://github.com/IsraelDXPP/PvZ-Advance-Assets-2Pak/archive/refs/heads/main.tar.gz') || vars.GAME_ASSETS_URL }}
+        run: sh Tools/stage_assets.sh build/xbox360-release/package/assets
+
+      - name: Put the executable beside them
+        run: cp build/xbox360-release/game/bin/Release/AdvanceTX.xex build/xbox360-release/package/
+
       - uses: actions/upload-artifact@v4
         with:
           name: AdvanceTX-xbox360
-          path: build/xbox360-release/game/bin/Release/AdvanceTX.xex
+          path: build/xbox360-release/package/
           if-no-files-found: error
 
   xbox-uwp-x64:
@@ -1248,7 +1269,7 @@ jobs:
           mkdir -p wii-zip/apps && cp -r artifacts/AdvanceTX-wii/. wii-zip/apps/
           (cd wii-zip && zip -qr "$GITHUB_WORKSPACE/release_files/AdvanceTX-wii.zip" .)
           cp artifacts/AdvanceTX-ps4/*.pkg release_files/AdvanceTX-ps4.pkg
-          cp artifacts/AdvanceTX-xbox360/AdvanceTX.xex release_files/AdvanceTX-xbox360.xex
+          (cd artifacts/AdvanceTX-xbox360 && zip -qr "$GITHUB_WORKSPACE/release_files/AdvanceTX-xbox360.zip" .)
           (cd artifacts/AdvanceTX-xbox-uwp-complete-x64 && zip -qr "$GITHUB_WORKSPACE/release_files/AdvanceTX-xbox-uwp-x64.zip" .)
           # Read by the game's update notice: "<commit time> <short hash>" of the source that was built.
           cp artifacts/AdvanceTX-version/version.txt release_files/version.txt
