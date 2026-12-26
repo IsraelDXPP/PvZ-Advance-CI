@@ -1202,7 +1202,7 @@ jobs:
 
   release:
     name: Release (PvZ AndroidTV Decomp)
-    needs: ['desktop', 'android', 'ios', 'wii', 'ps4', 'xbox360', 'xbox-uwp-x64']
+    needs: ['desktop', 'android', 'ios', 'wii', 'ps4', 'xbox360']
     # Una corrida manual con el juego 2pak no publica la release "latest": esa
     # release es la compilacion con los assets normales.
     # Only a build of the source's main is published: main-changes is where work waits until it is ready.
@@ -1244,12 +1244,12 @@ jobs:
             cp "$apk" "release_files/${abi}.apk"
           done
           cp artifacts/AdvanceTX-unsigned-ipa/*.ipa release_files/AdvanceTX-ios-arm64-unsigned.ipa
-          # Consoles: Wii as the SD card's apps folder, PS4 package, Xbox 360 executable, Xbox One/Series package.
+          # Consoles: Wii as the SD card's apps folder, PS4 package, Xbox 360 executable. Xbox One is built
+          # but not released until it compiles.
           mkdir -p wii-zip/apps && cp -r artifacts/AdvanceTX-wii/. wii-zip/apps/
           (cd wii-zip && zip -qr "$GITHUB_WORKSPACE/release_files/AdvanceTX-wii.zip" .)
           cp artifacts/AdvanceTX-ps4/*.pkg release_files/AdvanceTX-ps4.pkg
           cp artifacts/AdvanceTX-xbox360/AdvanceTX.xex release_files/AdvanceTX-xbox360.xex
-          (cd artifacts/AdvanceTX-xbox-uwp-complete-x64 && zip -qr "$GITHUB_WORKSPACE/release_files/AdvanceTX-xbox-uwp-x64.zip" .)
           # Read by the game's update notice: "<commit time> <short hash>" of the source that was built.
           cp artifacts/AdvanceTX-version/version.txt release_files/version.txt
           ls -lh release_files/
