@@ -76,6 +76,10 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y clang lld llvm cmake ninja-build
+          # PkgTool.Core signs the package with OpenSSL 1.1, which Ubuntu no longer carries: focal's library.
+          curl -fsSL -o /tmp/libssl1.1.deb \
+              http://archive.ubuntu.com/ubuntu/pool/main/o/openssl/libssl1.1_1.1.1f-1ubuntu2_amd64.deb
+          sudo dpkg -i /tmp/libssl1.1.deb
 
       - name: OpenOrbis toolchain
         run: |
