@@ -33,6 +33,10 @@ on:
         description: 'Id of the build run for the notice link (blank: this run)'
         required: false
         default: ''
+      check:
+        description: 'Rehearsal: build the message and check the webhook, send nothing'
+        type: boolean
+        default: false
 
 jobs:
   notice:
@@ -41,6 +45,12 @@ jobs:
     env:
       DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
     steps:
+      - name: Webhook secret present
+        if: inputs.check && env.DISCORD_WEBHOOK == ''
+        run: |
+          echo "::error::DISCORD_WEBHOOK is not set"
+          exit 1
+
       - uses: actions/checkout@v6
         if: env.DISCORD_WEBHOOK != ''
         with:
@@ -54,6 +64,7 @@ jobs:
         if: env.DISCORD_WEBHOOK != ''
         env:
           NOTES: ${{ inputs.notes }}
+          CHECK: ${{ inputs.check }}
           RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ inputs.run-id || github.run_id }}
         run: |
           # The same values the desktop job's version stamp writes: commit time and hash, build number, and the
@@ -90,4 +101,13 @@ jobs:
           print(json.dumps({'username': 'PvZ AdvanceTX', 'avatar_url': avatar, 'content': '@everyone',
                             'allowed_mentions': {'parse': ['everyone']}, 'embeds': [embed]}))
           EOF
+          if [ "$CHECK" = true ]; then
+            cat discord.json
+            # A GET reads the webhook without posting; its body holds the token, so only the status is shown.
+            CODE=$(curl -s -o /dev/null -w '%{http_code}' "$DISCORD_WEBHOOK")
+            echo "webhook answers HTTP $CODE"
+            echo "avatar answers HTTP $(curl -s -o /dev/null -w '%{http_code}' "$(python3 -c "import json; print(json.load(open('discord.json'))['avatar_url'])")")"
+            [ "$CODE" = 200 ]
+            exit
+          fi
           curl -sf -H 'Content-Type: application/json' -d @discord.json "$DISCORD_WEBHOOK" || echo "::warning::Discord notice failed"
