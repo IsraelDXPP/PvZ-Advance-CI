@@ -746,6 +746,41 @@ jobs:
           path: build/wii-release/apps/
           if-no-files-found: error
 
+  # docs/switch.md: homebrew, libnx. Experimental.
+  switch:
+    name: switch
+    runs-on: ubuntu-24.04
+    container: devkitpro/devkita64:latest
+    steps:
+      - name: Tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends cmake ninja-build git ca-certificates curl
+
+      - uses: actions/checkout@v6
+        with:
+          repository: ${{ env.SOURCE_REPO }}
+          token: ${{ secrets.ANDROIDTV_SOURCE_TOKEN || secrets.PRIVATE_SOURCE_TOKEN || github.token }}
+          ref: ${{ inputs.source-ref || 'main' }}
+          persist-credentials: false
+
+      - name: Build
+        run: DEVKITPRO=/opt/devkitpro sh build-switch.sh
+
+      # The memory card's switch folder: the program and the game files beside it.
+      - name: Game assets
+        env:
+          GAME_ASSETS_URL: ${{ inputs.assets == '2pak' && (vars.GAME_ASSETS_2PAK_URL || 'https://github.com/IsraelDXPP/PvZ-Advance-Assets-2Pak/archive/refs/heads/main.tar.gz') || vars.GAME_ASSETS_URL }}
+        run: |
+          sh Tools/stage_assets.sh build/switch-release/sd/switch/AdvanceTX/assets
+          cp build/switch-release/game/Lawn/AdvanceTX.nro build/switch-release/sd/switch/AdvanceTX/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AdvanceTX-switch
+          path: build/switch-release/sd/
+          if-no-files-found: error
+
   ps4:
     name: ps4
     runs-on: ubuntu-24.04
@@ -1223,7 +1258,7 @@ jobs:
 
   release:
     name: Release (PvZ AndroidTV Decomp)
-    needs: ['desktop', 'android', 'ios', 'wii', 'ps4', 'xbox360', 'xbox-uwp-x64']
+    needs: ['desktop', 'android', 'ios', 'wii', 'switch', 'ps4', 'xbox360', 'xbox-uwp-x64']
     # Una corrida manual con el juego 2pak no publica la release "latest": esa
     # release es la compilacion con los assets normales.
     # Only a build of the source's main is published: main-changes is where work waits until it is ready.
@@ -1269,6 +1304,7 @@ jobs:
           mkdir -p wii-zip/apps && cp -r artifacts/AdvanceTX-wii/. wii-zip/apps/
           (cd wii-zip && zip -qr "$GITHUB_WORKSPACE/release_files/AdvanceTX-wii.zip" .)
           cp artifacts/AdvanceTX-ps4/*.pkg release_files/AdvanceTX-ps4.pkg
+          (cd artifacts/AdvanceTX-switch && zip -qr "$GITHUB_WORKSPACE/release_files/AdvanceTX-switch.zip" .)
           (cd artifacts/AdvanceTX-xbox360 && zip -qr "$GITHUB_WORKSPACE/release_files/AdvanceTX-xbox360.zip" .)
           (cd artifacts/AdvanceTX-xbox-uwp-complete-x64 && zip -qr "$GITHUB_WORKSPACE/release_files/AdvanceTX-xbox-uwp-x64.zip" .)
           # Read by the game's update notice: "<commit time> <short hash>" of the source that was built.
