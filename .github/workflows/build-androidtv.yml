@@ -49,9 +49,71 @@ env:
   SOURCE_REPO: IsraelDXPP/PvZ-AdvanceTX
 
 jobs:
+  # NOT per platform: one job downloads the game's assets, packs main.pak, and the builds below take it from here.
+  assets:
+    name: game-assets (main.pak)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: ${{ env.SOURCE_REPO }}
+          token: ${{ secrets.ANDROIDTV_SOURCE_TOKEN || secrets.PRIVATE_SOURCE_TOKEN || github.token }}
+          ref: ${{ inputs.source-ref || 'main' }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Pack main.pak
+        env:
+          ASSET_PACK: ${{ inputs.assets || vars.GAME_ASSETS_PACK || 'normal' }}
+          ASSETS_NORMAL_URL: ${{ vars.GAME_ASSETS_URL || 'https://github.com/IsraelDXPP/PvZ-Advance-Assets/archive/refs/heads/main.tar.gz' }}
+          ASSETS_2PAK_URL: ${{ vars.GAME_ASSETS_2PAK_URL || 'https://github.com/IsraelDXPP/PvZ-Advance-Assets-2Pak/archive/refs/heads/main.tar.gz' }}
+        run: |
+          set -e
+          if [ "$ASSET_PACK" = "2pak" ]; then GAME_ASSETS_URL="$ASSETS_2PAK_URL"; else GAME_ASSETS_URL="$ASSETS_NORMAL_URL"; fi
+          echo "Assets: $ASSET_PACK -> $GAME_ASSETS_URL"
+          mkdir -p /tmp/assets
+          curl -fsSL "$GAME_ASSETS_URL" -o /tmp/assets.download
+          if ! unzip -qq -o /tmp/assets.download -d /tmp/assets 2>/dev/null; then
+            tar -xzf /tmp/assets.download -C /tmp/assets --strip-components=1
+          fi
+          OUT=/tmp/stage/advancetx-assets
+          mkdir -p "$OUT/files"
+          if [ -f /tmp/assets/files/properties/levels.xml ]; then
+            cp -R /tmp/assets/files/. "$OUT/files/"
+          elif [ -f /tmp/assets/properties/levels.xml ]; then
+            cp -R /tmp/assets/. "$OUT/files/"
+          else
+            # A flat archive: sorted by extension.
+            F="$OUT/files"
+            mkdir -p "$F/properties" "$F/images" "$F/reanim" "$F/data" "$F/sounds" "$F/compiled/reanim"
+            mv /tmp/assets/*.xml "$F/properties/" 2>/dev/null || true
+            mv /tmp/assets/*.txt "$F/data/" 2>/dev/null || true
+            mv /tmp/assets/*.{ogg,wav,xm,mpg} "$F/sounds/" 2>/dev/null || true
+            find /tmp/assets -name '*.compiled' -exec cp {} "$F/compiled/reanim/" \; 2>/dev/null || true
+            mv /tmp/assets/*.png /tmp/assets/*.jpg /tmp/assets/*.gif "$F/images/" 2>/dev/null || true
+          fi
+          mkdir -p "$OUT/files/shaders"
+          find /tmp/assets -name '*.scbp' -exec cp -n {} "$OUT/files/shaders/" \; 2>/dev/null || true
+          if [ -f /tmp/assets/main.pak ]; then
+            cp /tmp/assets/main.pak "$OUT/main.pak"
+          elif [ -f Tools/make_main_pak.py ]; then
+            python3 Tools/make_main_pak.py "$OUT" --remove
+          fi
+          ls -l "$OUT"
+          tar -czf game-assets.tar.gz -C /tmp/stage advancetx-assets
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: game-assets
+          path: game-assets.tar.gz
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+
   ios:
     name: ios-arm64
     runs-on: macos-15
+    needs: assets
     env:
       IPA_NAME: AdvanceTX-unsigned.ipa
       APP: Payload/AdvanceTX.app
@@ -155,6 +217,11 @@ jobs:
           plutil -lint "$APP/Info.plist"
           ls -la "$APP"
 
+      - uses: actions/download-artifact@v4
+        with:
+          name: game-assets
+          path: game-assets
+
       - name: Assets del juego
         env:
           # Compilacion manual: `assets` elige normal (PvZ-Advance-Assets, los
@@ -173,7 +240,7 @@ jobs:
           echo "Assets: $ASSET_PACK -> $GAME_ASSETS_URL"
           echo "### Game assets: **$ASSET_PACK**" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
           mkdir -p /tmp/assets
-          curl -fsSL "$GAME_ASSETS_URL" -o /tmp/assets.download
+          cp game-assets/game-assets.tar.gz /tmp/assets.download
           if ! unzip -qq -o /tmp/assets.download -d /tmp/assets 2>/dev/null; then
             tar -xzf /tmp/assets.download -C /tmp/assets --strip-components=1
           fi
@@ -189,6 +256,7 @@ jobs:
               cp -R /tmp/assets/. "$APP/assets/"
             fi
             mkdir -p "$APP/assets/shaders" "$APP/assets/compiled/reanim"
+            if [ -f /tmp/assets/main.pak ]; then cp /tmp/assets/main.pak "$APP/assets/"; fi
             find /tmp/assets -name '*.scbp' -exec cp {} "$APP/assets/shaders/" \; 2>/dev/null || true
           else
             mkdir -p "$APP/assets/properties" "$APP/assets/images" "$APP/assets/reanim" \
@@ -259,6 +327,7 @@ jobs:
   desktop:
     name: ${{ matrix.preset }}
     runs-on: ${{ matrix.os }}
+    needs: assets
     strategy:
       fail-fast: false
       matrix:
@@ -363,6 +432,11 @@ jobs:
         shell: bash
         run: cmake --build --preset ${{ matrix.preset }} --parallel
 
+      - uses: actions/download-artifact@v4
+        with:
+          name: game-assets
+          path: game-assets
+
       - name: Assets del juego (escritorio)
         shell: bash
         env:
@@ -378,7 +452,7 @@ jobs:
           # Los assets no estan en el repositorio. Se descargan del repositorio de assets y se empaquetan con el
           # ejecutable, para que el ZIP de escritorio se pueda jugar sin copiar nada a mano.
           mkdir -p /tmp/assets
-          curl -fsSL "$GAME_ASSETS_URL" -o /tmp/assets.download
+          cp game-assets/game-assets.tar.gz /tmp/assets.download
           if ! unzip -qq -o /tmp/assets.download -d /tmp/assets 2>/dev/null; then
             tar -xzf /tmp/assets.download -C /tmp/assets --strip-components=1
           fi
@@ -417,6 +491,8 @@ jobs:
             rm -rf "$FILES"
             mkdir -p "$FILES"
             cp -R "$STAGE/." "$FILES/"
+            rm -f "$ROOT/assets/main.pak"
+            if [ -f /tmp/assets/main.pak ]; then cp /tmp/assets/main.pak "$ROOT/assets/"; fi
             echo "$FILES: $(find "$FILES" -type f | wc -l) archivos, $(du -sh "$FILES" | cut -f1)"
           done
 
@@ -501,6 +577,7 @@ jobs:
   android:
     name: android-${{ matrix.abi }}
     runs-on: ubuntu-24.04
+    needs: assets
     strategy:
       fail-fast: false
       matrix:
@@ -557,6 +634,11 @@ jobs:
         with:
           validate-wrappers: false
 
+      - uses: actions/download-artifact@v4
+        with:
+          name: game-assets
+          path: game-assets
+
       - name: Assets del juego (Android)
         env:
           # Compilacion manual: `assets` elige normal (PvZ-Advance-Assets, los
@@ -576,7 +658,7 @@ jobs:
           echo "Assets: $ASSET_PACK -> $GAME_ASSETS_URL"
           echo "### Game assets: **$ASSET_PACK**" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
           mkdir -p /tmp/assets
-          curl -fsSL "$GAME_ASSETS_URL" -o /tmp/assets.download
+          cp game-assets/game-assets.tar.gz /tmp/assets.download
           if ! unzip -qq -o /tmp/assets.download -d /tmp/assets 2>/dev/null; then
             tar -xzf /tmp/assets.download -C /tmp/assets --strip-components=1
           fi
@@ -587,6 +669,7 @@ jobs:
           FILES_DIR=$ASSET_ROOT/files
           rm -rf "$ASSET_ROOT"
           mkdir -p "$ASSET_ROOT" "$FILES_DIR"
+          if [ -f /tmp/assets/main.pak ]; then cp /tmp/assets/main.pak "$ASSET_ROOT/"; fi
           if [ -f /tmp/assets/properties/levels.xml ] || [ -f /tmp/assets/files/properties/levels.xml ]; then
             # Zip con subcarpetas: mover todo a files/
             if [ -f /tmp/assets/files/properties/levels.xml ]; then
@@ -910,6 +993,7 @@ jobs:
   xbox-uwp-x64:
     name: Xbox One / Series UWP x64
     runs-on: windows-2022
+    needs: assets
     env:
       VCPKG_BINARY_SOURCES: 'clear;files,${{ github.workspace }}/vcpkg-cache,readwrite'
     steps:
@@ -1094,6 +1178,11 @@ jobs:
           path: build/xbox-uwp-x64-release
           key: ${{ steps.uwp-build.outputs.cache-primary-key }}
 
+      - uses: actions/download-artifact@v4
+        with:
+          name: game-assets
+          path: game-assets
+
       - name: Download and arrange game assets
         shell: pwsh
         env:
@@ -1102,7 +1191,7 @@ jobs:
           $archive = Join-Path $env:RUNNER_TEMP 'advancetx-assets.tar.gz'
           $expanded = Join-Path $env:RUNNER_TEMP 'advancetx-assets-expanded'
           New-Item -ItemType Directory -Force -Path $expanded | Out-Null
-          curl.exe -L --fail --silent --show-error $env:GAME_ASSETS_URL -o $archive
+          Copy-Item game-assets/game-assets.tar.gz $archive
           # The archive of the assets branch has one top directory; strip it so the
           # asset folders land directly in $expanded.
           tar -xzf $archive -C $expanded --strip-components=1
