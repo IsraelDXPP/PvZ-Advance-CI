@@ -278,6 +278,7 @@ jobs:
           cp Tools/properties/AdvanceTXStrings.txt "$APP/assets/properties/AdvanceTXStrings.txt"
           # The fork's own pictures (the pad's button lights).
           if [ -d Tools/images ]; then mkdir -p "$APP/assets/images" && cp Tools/images/pad/*.png "$APP/assets/images/"; fi
+          if [ -d Tools/images/keyboard ]; then cp Tools/images/keyboard/*.png "$APP/assets/images/"; fi
           # Config solo de iOS (setup.ios.env del repo fuente). Los refs viejos
           # que se compilan con source-ref todavia no traen el archivo.
           if [ -f ios/setup.ios.env ]; then
@@ -487,6 +488,7 @@ jobs:
           cp Tools/properties/AdvanceTXStrings.txt "$STAGE/properties/AdvanceTXStrings.txt"
           # The fork's own pictures (the pad's button lights).
           if [ -d Tools/images ]; then mkdir -p "$STAGE/images" && cp Tools/images/pad/*.png "$STAGE/images/"; fi
+          if [ -d Tools/images/keyboard ]; then cp Tools/images/keyboard/*.png "$STAGE/images/"; fi
           BIN="build/${{ matrix.preset }}/bin/Release"
           for ROOT in "$BIN" "$BIN/AdvanceTX.app/Contents/MacOS"; do
             if [ "$ROOT" != "$BIN" ] && [ ! -d "$ROOT" ]; then continue; fi
@@ -714,6 +716,7 @@ jobs:
           cp Tools/properties/AdvanceTXStrings.txt "$FILES_DIR/properties/AdvanceTXStrings.txt"
           # The fork's own pictures (the pad's button lights).
           if [ -d Tools/images ]; then mkdir -p "$FILES_DIR/images" && cp Tools/images/pad/*.png "$FILES_DIR/images/"; fi
+          if [ -d Tools/images/keyboard ]; then cp Tools/images/keyboard/*.png "$FILES_DIR/images/"; fi
           echo "Estructura assets:"; ls -la "$ASSET_ROOT"
           echo "Archivos en files/:"; find "$ASSET_ROOT/files" -type f | wc -l
           echo "Tamanio total:"; du -sh "$ASSET_ROOT"
